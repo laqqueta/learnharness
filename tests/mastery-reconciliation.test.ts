@@ -463,4 +463,143 @@ describe("T5: Single-Writer Mastery Reconciliation (Teach, Practice, KG Deletion
 		assert.equal(hintedRec!.schedule.lapses, 0);
 		assert.equal(service.getRecord("n_dismissed"), null, "dismissed problems must not penalize mastery");
 	});
+
+	it("P2 #7: Flashcards view, counts, statistics, queue, ticket invalidation, and rate-review follow mastery dayStartHour & desiredRetention", (t) => {
+		const isoDir = path.join(tmpDir, "p2-7-settings-parity");
+		const service = createMasteryService(createMasteryStore(path.join(isoDir, "mastery")));
+		const tIntro = +new Date(2026, 5, 15, 2, 0, 0); // 02:00 local: study day 2026-06-14 under both dayStart=4 and dayStart=10
+		let now = +new Date(2026, 5, 15, 6, 0, 0); // 06:00 local: 2026-06-15 under legacy dayStart=4, still 2026-06-14 under mastery dayStartHour=10
+		t.mock.method(Date, "now", () => now);
+
+		const state1 = service.updateSettings({ desiredRetention: 0.86, dayStartHour: 10 }, "req-p2-7-settings-1", tIntro);
+		assert.equal(state1.settings.dayStartHour, 10);
+		assert.equal(state1.settings.desiredRetention, 0.86);
+
+		const seededSchedule = {
+			...createFsrsSchedule(tIntro - 10 * 86_400_000),
+			stability: 10,
+			difficulty: 5,
+			reps: 2,
+			state: 2 as const,
+			scheduled_days: 10,
+			due: +new Date(2026, 5, 15, 10, 0, 0),
+			dueDay: "2026-06-15",
+			last_review: tIntro - 10 * 86_400_000,
+		};
+		service.store.recordEvent({
+			version: 1,
+			requestId: "seed-p2-7-n1",
+			kind: "migrate_flashcard",
+			conceptId: "n_p2_7",
+			label: "Day Boundary Check",
+			statement: "Study day rolls over at mastery dayStartHour.",
+			graphStatus: "linked",
+			scheduleSnapshot: seededSchedule,
+			atMs: tIntro - 10 * 86_400_000,
+		});
+
+		const fcDir = path.join(isoDir, "fc");
+		fs.mkdirSync(fcDir, { recursive: true });
+		fs.writeFileSync(
+			path.join(fcDir, "flashcards.json"),
+			JSON.stringify({
+				version: 1,
+				revision: 1,
+				// Legacy settings intentionally diverge from mastery (retention 0.90 vs 0.86, dayStart 4 vs 10)
+				settings: { retention: 0.9, learningSteps: [1, 10], relearningSteps: [10], dayStart: 4, fuzz: false, chunkBudget: 4000, modelOverride: null },
+				decks: [{ id: "deck_p2_7", name: "Boundaries", newLimit: 2, propositionIds: ["n_p2_7"] }],
+				propositions: {
+					n_p2_7: {
+						id: "n_p2_7",
+						origin: "graph",
+						name: "Day Boundary Check",
+						statement: "Study day rolls over at mastery dayStartHour.",
+						cues: [{ id: "cue_p2_7", question: "When does study day roll over?", answer: "At dayStartHour.", deleted: false }],
+						schedule: seededSchedule,
+						firstReviewedAt: tIntro - 10 * 86_400_000,
+						learningCueId: null,
+						version: 1,
+					},
+				},
+				reviews: [
+					{
+						id: "rev_prev_night",
+						requestId: "req_prev_night",
+						ticketId: "t_prev",
+						propositionId: "n_other",
+						cueId: "c_other",
+						rating: 3,
+						at: tIntro,
+						before: createFsrsSchedule(tIntro),
+						after: createFsrsSchedule(tIntro),
+						introduced: true,
+						deckIds: ["deck_p2_7"],
+						settings: { retention: 0.9, dayStart: 4 },
+					},
+				],
+				batches: [],
+			}),
+			"utf-8",
+		);
+
+		const fc = createFlashcardsHarness(
+			fcDir,
+			[{ id: "n_p2_7", name: "Day Boundary Check", statement: "Study day rolls over at mastery dayStartHour.", provenance: [{ chatId: "chat_src" }] }],
+			service,
+		);
+		try {
+			// At 06:00 local with mastery dayStartHour=10: still study day 2026-06-14
+			const earlyState = fc.call("get-state", {}) as {
+				settings: { retention: number; dayStart: number };
+				decks: Array<{ id: string; due: number; newToday: number }>;
+				statistics: { due: Array<{ day: string | null; count: number }> };
+			};
+			assert.equal(earlyState.settings.dayStart, 10);
+			assert.equal(earlyState.settings.retention, 0.86);
+			assert.equal(earlyState.decks[0]!.due, 0, "dueDay 2026-06-15 must not be due at 06:00 when mastery dayStartHour=10");
+			assert.equal(earlyState.decks[0]!.newToday, 1, "02:00 intro belongs to study day 2026-06-14 under dayStartHour=10");
+			assert.equal(earlyState.statistics.due[1]!.day, "2026-06-14");
+			assert.equal(earlyState.statistics.due[1]!.count, 0);
+			assert.equal((fc.call("next-review", {}) as { ticket: unknown }).ticket, null);
+
+			// Advance past 10:00 local -> study day 2026-06-15 begins
+			now = +new Date(2026, 5, 15, 10, 30, 0);
+			const dueState = fc.call("get-state", {}) as {
+				decks: Array<{ id: string; due: number; newToday: number }>;
+				statistics: { due: Array<{ day: string | null; count: number }> };
+			};
+			assert.equal(dueState.decks[0]!.due, 1);
+			assert.equal(dueState.decks[0]!.newToday, 0);
+			assert.equal(dueState.statistics.due[1]!.day, "2026-06-15");
+			assert.equal(dueState.statistics.due[1]!.count, 1);
+
+			const { ticket } = fc.call("next-review", {}) as { ticket: { id: string; propositionId: string } | null };
+			assert.ok(ticket);
+			assert.equal(ticket!.propositionId, "n_p2_7");
+
+			// Mutating mastery desiredRetention must invalidate the open Flashcards review ticket
+			const state2 = service.updateSettings({ desiredRetention: 0.85 }, "req-p2-7-settings-2", now);
+			assert.equal(state2.settings.desiredRetention, 0.85);
+			assert.throws(
+				() => fc.call("reveal-review", { ticketId: ticket!.id }),
+				/This review changed elsewhere/,
+			);
+
+			// Reloading ticket under new retention succeeds and records effective settings in review history
+			const next = fc.call("next-review", {}) as { ticket: { id: string } | null };
+			assert.ok(next.ticket);
+			fc.call("reveal-review", { ticketId: next.ticket!.id });
+			const rated = fc.call("rate-review", { ticketId: next.ticket!.id, rating: 3, requestId: "req-p2-7-rate-1" }) as { ok: boolean };
+			assert.equal(rated.ok, true);
+			const disk = JSON.parse(fs.readFileSync(path.join(fcDir, "flashcards.json"), "utf-8")) as {
+				reviews: Array<{ requestId: string; settings: { retention: number; dayStart: number } }>;
+			};
+			const savedReview = disk.reviews.find((r) => r.requestId === "req-p2-7-rate-1");
+			assert.ok(savedReview);
+			assert.equal(savedReview!.settings.retention, 0.85);
+			assert.equal(savedReview!.settings.dayStart, 10);
+		} finally {
+			fc.dispose();
+		}
+	});
 });
