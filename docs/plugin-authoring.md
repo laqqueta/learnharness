@@ -1202,7 +1202,7 @@ atomic-write temporary; recursive file searches skip them. This is a filename/lo
 convention, not a secret store, sandbox, content scanner or guarantee that file names
 are hidden. Other plugin data remains subject to the ordinary file access policy.
 
-`ctx.learning` is read-only:
+`ctx.learning` is read-only for core session and graph records (the host may also inject an optional writable single-writer `mastery` bridge for trusted local plugins):
 
 | Member | Meaning |
 | --- | --- |
@@ -1210,6 +1210,7 @@ are hidden. Other plugin data remains subject to the ordinary file access policy
 | `listSessions()`, `getSession(id)` | Summaries and complete native records |
 | `graph()` | Current graph projection |
 | `readGraphFile(name)` | Host-interpreted ledgers, sources, positions, format/render metadata; sources are a record array |
+| `mastery?` | Optional host-injected single-writer mastery bridge (`getRecord`, `getSettings`, `isDetached`, `recordReview`, `migrateLegacyFile`) |
 
 Read transcripts for learner answers/thinking/mistakes: the graph is extracted from
 teacher prose, not a complete learner-response record. Cross-file reads are not

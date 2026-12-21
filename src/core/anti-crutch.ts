@@ -55,14 +55,265 @@ function utf8ByteLength(text: string): number {
 
 const FORBIDDEN_BINARY_FIELDS = ["program", "executable", "binary", "command", "cmd", "shell"] as const;
 
+export type JavaTypeDeclKind = "class" | "interface" | "enum" | "record" | "@interface";
+
+export interface JavaTypeDeclaration {
+	kind: JavaTypeDeclKind;
+	name: string;
+	isPublic: boolean;
+	depth: number;
+}
+
+const JAVA_IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const JAVA_HEX4_RE = /^[0-9A-Fa-f]{4}$/;
+
+/**
+ * Decode JLS §3.3 Java Unicode escapes (`\u+XXXX`) before lexical tokenization.
+ * Only an odd number of immediately preceding backslashes triggers translation,
+ * and decoded output is never re-scanned (`\u005cu0054` yields `\u0054`, not `T`).
+ */
+function decodeJavaUnicodeEscapes(source: string): string {
+	if (!source.includes("\\u")) return source;
+	let out = "";
+	const len = source.length;
+	let i = 0;
+
+	while (i < len) {
+		if (source[i] !== "\\") {
+			out += source[i]!;
+			i += 1;
+			continue;
+		}
+		let slashes = 0;
+		while (i + slashes < len && source[i + slashes] === "\\") {
+			slashes += 1;
+		}
+		if (slashes % 2 === 1 && source[i + slashes] === "u") {
+			let j = i + slashes;
+			while (j < len && source[j] === "u") j += 1;
+			const hex = source.slice(j, j + 4);
+			if (hex.length === 4 && JAVA_HEX4_RE.test(hex)) {
+				if (slashes > 1) out += "\\".repeat(slashes - 1);
+				out += String.fromCharCode(Number.parseInt(hex, 16));
+				i = j + 4;
+				continue;
+			}
+		}
+		out += "\\".repeat(slashes);
+		i += slashes;
+	}
+
+	return out;
+}
+
+function tokenizeJavaSource(rawSource: string): string[] {
+	const source = decodeJavaUnicodeEscapes(rawSource);
+	const tokens: string[] = [];
+	const len = source.length;
+	let i = 0;
+
+	while (i < len) {
+		const ch = source[i]!;
+		// Whitespace
+		if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f") {
+			i += 1;
+			continue;
+		}
+		// Line comment: // ...
+		if (ch === "/" && source[i + 1] === "/") {
+			i += 2;
+			while (i < len && source[i] !== "\n") i += 1;
+			continue;
+		}
+		// Block comment: /* ... */
+		if (ch === "/" && source[i + 1] === "*") {
+			i += 2;
+			while (i < len && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+			i = Math.min(len, i + 2);
+			continue;
+		}
+		// Java text block: """ ... """ (respecting backslash escapes like \" and \\)
+		if (ch === '"' && source[i + 1] === '"' && source[i + 2] === '"') {
+			i += 3;
+			while (i < len) {
+				if (source[i] === "\\") {
+					i += 2;
+					continue;
+				}
+				if (source[i] === '"' && source[i + 1] === '"' && source[i + 2] === '"') {
+					i += 3;
+					break;
+				}
+				i += 1;
+			}
+			tokens.push("<LIT>");
+			continue;
+		}
+		// Regular string literal: "..."
+		if (ch === '"') {
+			i += 1;
+			while (i < len) {
+				if (source[i] === "\\") {
+					i += 2;
+					continue;
+				}
+				if (source[i] === '"') {
+					i += 1;
+					break;
+				}
+				if (source[i] === "\n" || source[i] === "\r") break;
+				i += 1;
+			}
+			tokens.push("<LIT>");
+			continue;
+		}
+		// Character literal: '...'
+		if (ch === "'") {
+			i += 1;
+			while (i < len) {
+				if (source[i] === "\\") {
+					i += 2;
+					continue;
+				}
+				if (source[i] === "'") {
+					i += 1;
+					break;
+				}
+				if (source[i] === "\n" || source[i] === "\r") break;
+				i += 1;
+			}
+			tokens.push("<LIT>");
+			continue;
+		}
+		// Method reference operator ::
+		if (ch === ":" && source[i + 1] === ":") {
+			tokens.push("::");
+			i += 2;
+			continue;
+		}
+		// Identifier / keyword
+		if (/[A-Za-z_$]/.test(ch)) {
+			let end = i + 1;
+			while (end < len && /[A-Za-z0-9_$]/.test(source[end]!)) end += 1;
+			tokens.push(source.slice(i, end));
+			i = end;
+			continue;
+		}
+		tokens.push(ch);
+		i += 1;
+	}
+
+	return tokens;
+}
+
+/**
+ * Lexically scan Java source (stripping comments, string/char literals, and
+ * text blocks) and collect every declared Java type (`class`, `interface`,
+ * `enum`, `record`, `@interface`) along with its `public` modifier and brace depth.
+ */
+export function extractJavaTypeDeclarations(source: string): JavaTypeDeclaration[] {
+	const tokens = tokenizeJavaSource(source);
+	const declarations: JavaTypeDeclaration[] = [];
+	let braceDepth = 0;
+	let parenDepth = 0;
+	let sawPublic = false;
+
+	const isIdent = (tok: string | undefined): tok is string =>
+		tok !== undefined && JAVA_IDENT_RE.test(tok);
+
+	for (let idx = 0; idx < tokens.length; idx += 1) {
+		const tok = tokens[idx]!;
+		const prev = idx > 0 ? tokens[idx - 1] : undefined;
+		const next = tokens[idx + 1];
+		const next2 = tokens[idx + 2];
+
+		if (tok === "(") {
+			parenDepth += 1;
+			continue;
+		}
+		if (tok === ")") {
+			parenDepth = Math.max(0, parenDepth - 1);
+			continue;
+		}
+		if (tok === "{") {
+			braceDepth += 1;
+			if (parenDepth === 0) sawPublic = false;
+			continue;
+		}
+		if (tok === "}") {
+			braceDepth = Math.max(0, braceDepth - 1);
+			if (parenDepth === 0) sawPublic = false;
+			continue;
+		}
+		if (tok === ";") {
+			if (parenDepth === 0) sawPublic = false;
+			continue;
+		}
+		if (tok === "public" && parenDepth === 0) {
+			sawPublic = true;
+			continue;
+		}
+		if (tok === "@" && next === "interface" && isIdent(next2)) {
+			declarations.push({
+				kind: "@interface",
+				name: next2,
+				isPublic: sawPublic,
+				depth: braceDepth,
+			});
+			sawPublic = false;
+			idx += 2;
+			continue;
+		}
+		if (
+			(tok === "class" || tok === "interface" || tok === "enum") &&
+			prev !== "." &&
+			prev !== "::" &&
+			isIdent(next)
+		) {
+			declarations.push({
+				kind: tok,
+				name: next,
+				isPublic: sawPublic,
+				depth: braceDepth,
+			});
+			sawPublic = false;
+			idx += 1;
+			continue;
+		}
+		if (
+			tok === "record" &&
+			prev !== "." &&
+			prev !== "::" &&
+			isIdent(next) &&
+			(next2 === "(" || next2 === "<")
+		) {
+			declarations.push({
+				kind: "record",
+				name: next,
+				isPublic: sawPublic,
+				depth: braceDepth,
+			});
+			sawPublic = false;
+			idx += 1;
+			continue;
+		}
+	}
+
+	return declarations;
+}
+
 export function extractHarnessClassName(harnessSource: string): string | null {
-	// Strip line comments, block comments, and string literals before matching class declaration.
-	const stripped = harnessSource
-		.replace(/\/\*[\s\S]*?\*\//g, " ")
-		.replace(/\/\/[^\n]*/g, " ")
-		.replace(/"(?:\\.|[^"\\])*"/g, '""');
-	const match = /\b(?:public\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/.exec(stripped);
-	return match?.[1] ?? null;
+	const declarations = extractJavaTypeDeclarations(harnessSource);
+	if (declarations.length === 0) return null;
+	const runnableKind = (kind: JavaTypeDeclKind) =>
+		kind === "class" || kind === "record" || kind === "enum";
+	const primary =
+		declarations.find((d) => d.depth === 0 && d.isPublic && runnableKind(d.kind)) ??
+		declarations.find((d) => d.depth === 0 && d.isPublic) ??
+		declarations.find((d) => d.depth === 0 && runnableKind(d.kind)) ??
+		declarations.find((d) => d.depth === 0) ??
+		declarations[0]!;
+	return primary.name;
 }
 
 export function validateJavaVerificationRequest(
@@ -130,20 +381,20 @@ export function validateJavaVerificationRequest(
 		}
 		if (obj.harnessSource.trim().length > 0) {
 			harnessSource = obj.harnessSource;
-			const harnessClass = extractHarnessClassName(harnessSource);
-			if (harnessClass !== null) {
-				if (!JAVA_CLASS_NAME_RE.test(harnessClass)) {
+			const harnessDecls = extractJavaTypeDeclarations(harnessSource);
+			for (const decl of harnessDecls) {
+				if (!JAVA_CLASS_NAME_RE.test(decl.name)) {
 					return {
 						ok: false,
 						status: 400,
-						error: `Invalid harness class name "${harnessClass}": must match /^[A-Z][A-Za-z0-9_]{0,63}$/.`,
+						error: `Invalid harness ${decl.kind} name "${decl.name}": must match /^[A-Z][A-Za-z0-9_]{0,63}$/.`,
 					};
 				}
-				if (harnessClass === obj.className) {
+				if (decl.name === obj.className) {
 					return {
 						ok: false,
 						status: 400,
-						error: `harnessSource class "${harnessClass}" collides with learner className "${obj.className}". Use a distinct harness class name.`,
+						error: `harnessSource ${decl.kind} "${decl.name}" collides with learner className "${obj.className}". Use a distinct harness type name.`,
 					};
 				}
 			}

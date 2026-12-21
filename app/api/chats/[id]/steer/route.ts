@@ -11,7 +11,7 @@
 // registry copy survives a question termination or abort and rides the
 // chat's next run.
 import { ChatInputError, parseUserSteerInput } from "@/src/core";
-import { getChat, prepareAndSteerChat } from "@/src/server";
+import { AdhdPreDispatchError, getChat, prepareAndSteerChat } from "@/src/server";
 
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
@@ -35,6 +35,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
 		if (result === "settled") return Response.json({ error: "no live turn to steer" }, { status: 409 });
 		return Response.json({ ok: true });
 	} catch (err) {
+		if (err instanceof AdhdPreDispatchError) return Response.json(err.body, { status: err.status });
 		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
 		throw err;
 	}

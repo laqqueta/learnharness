@@ -106,10 +106,21 @@ export {
 	type ParkingLotReadResult,
 } from "../store/parking-lot.ts";
 export {
+	AdhdPreDispatchError,
+	evaluateAdhdPreDispatchTexts,
+	extractUserMessageText,
+	isLearnerSteerMessage,
+	isServerOriginWakeSteer,
+	collectPriorUserTexts,
+	type AdhdPreDispatchBlock,
+} from "./adhd-pre-dispatch.ts";
+export {
 	runJavaVerification,
 	resolveJavaToolchain,
 	buildScrubbedJavaEnv,
 	detectLinuxIsolation,
+	getLinuxIsolationProbeStats,
+	resetLinuxIsolationCache,
 	decodeBoundedUtf8,
 	DEGRADED_ISOLATION_NOTICE,
 	type JavaRunnerOptions,

@@ -214,51 +214,101 @@ function buildMinimalBwrapBinds(extraRoDirs: readonly (string | null | undefined
 	return args;
 }
 
+const DEFAULT_PROBE_ENV: Readonly<Record<string, string>> = {
+	PATH: "/usr/bin:/bin",
+	LANG: "C.UTF-8",
+};
+
+interface IsolationCacheGlobal {
+	__lhJavaIsolationCache?: {
+		defaultResult: DetectedIsolation | null;
+		probeRuns: number;
+	};
+}
+
+function isolationCacheState(): { defaultResult: DetectedIsolation | null; probeRuns: number } {
+	const g = globalThis as typeof globalThis & IsolationCacheGlobal;
+	g.__lhJavaIsolationCache ??= { defaultResult: null, probeRuns: 0 };
+	return g.__lhJavaIsolationCache;
+}
+
+export function getLinuxIsolationProbeStats(): { defaultCached: boolean; probeRuns: number } {
+	const state = isolationCacheState();
+	return { defaultCached: state.defaultResult !== null, probeRuns: state.probeRuns };
+}
+
+export function resetLinuxIsolationCache(): void {
+	const state = isolationCacheState();
+	state.defaultResult = null;
+	state.probeRuns = 0;
+}
+
 export function detectLinuxIsolation(
 	options: JavaRunnerOptions = {},
-	probeEnv: Record<string, string> = { PATH: "/usr/bin:/bin", LANG: "C.UTF-8" },
+	probeEnv?: Record<string, string>,
 ): DetectedIsolation {
+	const isDefaultProbe =
+		options.bwrapBin === undefined &&
+		options.unshareBin === undefined &&
+		probeEnv === undefined;
+	const cache = isolationCacheState();
+	if (isDefaultProbe && cache.defaultResult !== null) {
+		return { ...cache.defaultResult };
+	}
+
+	cache.probeRuns += 1;
+	const effectiveProbeEnv = probeEnv ?? DEFAULT_PROBE_ENV;
+	let detected: DetectedIsolation;
+
 	if (process.platform !== "linux") {
-		return { tier: "process_hardened_only", notice: DEGRADED_ISOLATION_NOTICE };
-	}
-
-	const bwrapCandidate = options.bwrapBin === undefined ? "/usr/bin/bwrap" : options.bwrapBin;
-	if (bwrapCandidate && isExecutableFile(bwrapCandidate)) {
-		const probe = spawnSync(
-			bwrapCandidate,
-			[
-				"--unshare-net",
-				"--die-with-parent",
-				...buildMinimalBwrapBinds(),
-				"--dev",
-				"/dev",
-				"--proc",
-				"/proc",
-				"--tmpfs",
-				"/tmp",
-				"--",
-				"/usr/bin/true",
-			],
-			{ env: probeEnv as unknown as NodeJS.ProcessEnv, timeout: 2_000, stdio: "ignore" },
-		);
-		if (probe.status === 0) {
-			return { tier: "bwrap_net_fs", bwrapPath: bwrapCandidate };
+		detected = { tier: "process_hardened_only", notice: DEGRADED_ISOLATION_NOTICE };
+	} else {
+		const bwrapCandidate = options.bwrapBin === undefined ? "/usr/bin/bwrap" : options.bwrapBin;
+		let matched: DetectedIsolation | null = null;
+		if (bwrapCandidate && isExecutableFile(bwrapCandidate)) {
+			const probe = spawnSync(
+				bwrapCandidate,
+				[
+					"--unshare-net",
+					"--die-with-parent",
+					...buildMinimalBwrapBinds(),
+					"--dev",
+					"/dev",
+					"--proc",
+					"/proc",
+					"--tmpfs",
+					"/tmp",
+					"--",
+					"/usr/bin/true",
+				],
+				{ env: effectiveProbeEnv as unknown as NodeJS.ProcessEnv, timeout: 2_000, stdio: "ignore" },
+			);
+			if (probe.status === 0) {
+				matched = { tier: "bwrap_net_fs", bwrapPath: bwrapCandidate };
+			}
 		}
-	}
 
-	const unshareCandidate = options.unshareBin === undefined ? "/usr/bin/unshare" : options.unshareBin;
-	if (unshareCandidate && isExecutableFile(unshareCandidate)) {
-		const probe = spawnSync(
-			unshareCandidate,
-			["--user", "--net", "--map-root-user", "/bin/true"],
-			{ env: probeEnv as unknown as NodeJS.ProcessEnv, timeout: 2_000, stdio: "ignore" },
-		);
-		if (probe.status === 0) {
-			return { tier: "unshare_net", unsharePath: unshareCandidate };
+		if (!matched) {
+			const unshareCandidate = options.unshareBin === undefined ? "/usr/bin/unshare" : options.unshareBin;
+			if (unshareCandidate && isExecutableFile(unshareCandidate)) {
+				const probe = spawnSync(
+					unshareCandidate,
+					["--user", "--net", "--map-root-user", "/bin/true"],
+					{ env: effectiveProbeEnv as unknown as NodeJS.ProcessEnv, timeout: 2_000, stdio: "ignore" },
+				);
+				if (probe.status === 0) {
+					matched = { tier: "unshare_net", unsharePath: unshareCandidate };
+				}
+			}
 		}
+
+		detected = matched ?? { tier: "process_hardened_only", notice: DEGRADED_ISOLATION_NOTICE };
 	}
 
-	return { tier: "process_hardened_only", notice: DEGRADED_ISOLATION_NOTICE };
+	if (isDefaultProbe) {
+		cache.defaultResult = { ...detected };
+	}
+	return { ...detected };
 }
 
 function wrapWithIsolation(
@@ -502,8 +552,9 @@ export async function runJavaVerification(
 			runClassName = harnessClass;
 		}
 
-		// Step 1: Compile with allowlisted javac + bounded JVM flags
+		// Step 1: Compile with allowlisted javac + bounded JVM flags (disable annotation processing)
 		const compileWrapped = wrapWithIsolation(isolation, workspaceDir, toolchain, toolchain.javac!, [
+			"-proc:none",
 			"-J-Xmx256m",
 			"-J-XX:ActiveProcessorCount=2",
 			`-J-Djava.io.tmpdir=${workspaceDir}`,
@@ -544,11 +595,20 @@ export async function runJavaVerification(
 			};
 		}
 
-		// Step 2: Execute allowlisted javap or java within the remaining wall-clock budget
-		const remainingTimeoutMs = Math.max(
-			250,
-			timeoutMs - Math.max(0, Date.now() - startedAt),
-		);
+		// Step 2: Execute allowlisted javap or java strictly within the remaining wall-clock budget
+		const remainingTimeoutMs = timeoutMs - Math.max(0, Date.now() - startedAt);
+		if (remainingTimeoutMs <= 0) {
+			return {
+				status: "timeout",
+				isolationTier: isolation.tier,
+				...(isolation.notice ? { isolationNotice: isolation.notice } : {}),
+				exitCode: null,
+				stdout: "",
+				stderr: `Execution exceeded ${timeoutMs}ms total timeout before step 2.`,
+				truncated: false,
+				durationMs: Math.max(0, Date.now() - startedAt),
+			};
+		}
 
 		if (req.action === "javap_inspect") {
 			const flags: readonly JavaJavapFlag[] =

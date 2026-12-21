@@ -15,9 +15,12 @@ export interface PluginLearningDeps {
 	mastery?: PluginMasteryBridge;
 }
 
-/** A deliberately thin, read-only facade. Every read is fresh; this is not a
- * transaction spanning several files. Native transcript content is preserved.
- * Raw ledgers use the same version guards and validation as the core store. */
+/** A deliberately thin facade: session and graph reads are fresh and read-only
+ * (not a transaction spanning several files; native transcript content is
+ * preserved and raw ledgers use core store version guards/validation). When
+ * `deps.mastery` is supplied (as in `src/server/plugins.ts` for trusted local
+ * plugins), the returned object also exposes the narrow writable single-writer
+ * `mastery` bridge (ADR-001). */
 export function createPluginLearningData(deps: PluginLearningDeps): PluginLearningData {
 	const readers: { [K in keyof PluginGraphFileData]: () => PluginGraphFileData[K] } = {
 		"nodes.jsonl": () => deps.graphStore.readNodes(),

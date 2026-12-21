@@ -1625,8 +1625,10 @@ text: string;
 
 Public SDK type, exported as `PluginLearningData`. Import with `import type`; the SDK has no runtime exports.
 
-Fresh read-only access to saved native learning records. Multiple reads are not
-a cross-file transaction; keep plugin-derived data in plugin-owned storage.
+Fresh read-only access to saved native learning records, plus an optional
+writable single-writer mastery bridge (`mastery`) when injected by the host
+for trusted local plugins. Multiple reads are not a cross-file transaction;
+keep plugin-derived data in plugin-owned storage.
 
 ```ts
 export interface PluginLearningData {
@@ -1711,7 +1713,8 @@ readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData
 
 ### PluginLearningData mastery
 
-Optional single-writer Mastery Service bridge (ADR-001).
+Optional writable single-writer Mastery Service bridge (ADR-001), injected
+by the host runtime for trusted local plugins.
 
 ```ts
 mastery?: PluginMasteryBridge;

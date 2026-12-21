@@ -1,6 +1,6 @@
 # Root & Documentation Deltas (`doc-deltas.md` — `[VERIFIED]`)
 
-> **Status:** `[VERIFIED]` — Deltas 1–4 applied and verified on branch `adhd-learning` (`fc0cdcb9` + Phase E root doc sync).
+> **Status:** `[VERIFIED]` — Deltas 1–4 applied and verified on branch `adhd-learning` (`01ef474e` + P2 closure `delulu/p2-closure`).
 
 ---
 
@@ -21,7 +21,7 @@
 
 ## Delta 2 — Root `AGENTS.md` (`REQ-024`, Slice `T12` — `[VERIFIED]`)
 
-- **Status:** `[VERIFIED]` — Applied below `# No guessing` and synced to `[VERIFIED]` post-merge (`fc0cdcb9`), preserving `<!-- BEGIN:nextjs-agent-rules --> ... <!-- END:nextjs-agent-rules -->` and `# No guessing` byte-for-byte.
+- **Status:** `[VERIFIED]` — Applied below `# No guessing` and synced to `[VERIFIED]` post-merge (`01ef474e`), plus `# Session Start: Read HANDOFF.md First` added above `# No guessing` in `delulu/p2-closure` (zero `folio`/`agy-opt` mention), preserving `<!-- BEGIN:nextjs-agent-rules --> ... <!-- END:nextjs-agent-rules -->` and `# No guessing` byte-for-byte.
 
 - **Target:** `AGENTS.md` (append below `# No guessing`, preserving `<!-- BEGIN:nextjs-agent-rules --> ... <!-- END:nextjs-agent-rules -->` and `# No guessing` byte-for-byte).
 - **Exact Addition (Contract Pointer & Falsifiable Invariants):**
@@ -43,10 +43,11 @@
 ## Delta 3 — `docs/architecture.md` (Post-Implementation Sync — `[VERIFIED]`)
 
 - **Target:** `docs/architecture.md` (`Data` table at `L172-L182` and `Conversations and turns` at `L21-L55`).
-- **Applied Updates (verified on `adhd-learning` @ `fc0cdcb9`):**
+- **Applied Updates (verified on `adhd-learning` @ `01ef474e` + P2 closure `delulu/p2-closure`):**
   1. Documented `data/supervisor/<chatId>.json`, `data/mastery/{events.jsonl,state.json}`, `data/missions/<chatId>.json`, and `data/parking-lot/items.json` in the persistence table (`docs/architecture.md`).
-  2. Documented the `runPiTurn` buffer-then-release Policy Gate seam (`src/server/supervisor-gate.ts`, `src/server/pi/ui-stream.ts:304-469`) and Teach/Practice/Synthesis/KG-deletion/Flashcards mastery reconciliation (`src/server/mastery-service.ts`).
-  3. Documented the hardened allowlisted Java/DSA verification service (`src/server/java-runner.ts`) and isolation tiers (`bwrap_net_fs` minimal RO binds -> `unshare_net` -> `process_hardened_only` + mandatory warning notice).
+  2. Documented the `runPiTurn` buffer-then-release Policy Gate seam (`src/server/supervisor-gate.ts`, `src/server/pi/ui-stream.ts` including symmetric `message_start` filtering with deferred start slot framing), shared `adhdMode` pre-dispatch guards across `chat-handler.ts` and learner steers (`src/server/adhd-pre-dispatch.ts`, `app/api/chats/[id]/steer/route.ts`, `src/server/jobs.ts`), and Teach/Practice/Synthesis/KG-deletion/Flashcards mastery reconciliation (`src/server/mastery-service.ts`).
+  3. Documented the hardened allowlisted Java/DSA verification service (`src/server/java-runner.ts` with `javac -proc:none`, strict remaining Step-2 timeout budget, default-only isolation probe memoization, and JLS §3.3 lexical harness collision scanning in `src/core/anti-crutch.ts`) and isolation tiers (`bwrap_net_fs` minimal RO binds -> `unshare_net` -> `process_hardened_only` + mandatory warning notice).
+  4. Documented the optional host-injected writable single-writer `ctx.learning.mastery` bridge alongside read-only core session/graph access across `docs/architecture.md`, `docs/plugin-architecture.md`, `docs/plugin-authoring.md`, and regenerated `docs/plugin-api/plugins.md`.
 
 ---
 

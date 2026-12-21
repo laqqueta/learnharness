@@ -1,6 +1,6 @@
 # PLAN — ADHD-Optimized LearnHarness Architecture (`[VERIFIED]`)
 
-> **Status:** `[VERIFIED]` — Architectural blueprint implemented & verified on `adhd-learning` (`3bdf3e1c` -> merge `565888d5` -> P1-fix `fc0cdcb9`; `0` new npm dependencies, `0` merge-introduced test regressions).
+> **Status:** `[VERIFIED]` — Architectural blueprint implemented & verified on `adhd-learning` (`3bdf3e1c` -> merge `565888d5` -> P1-fix `fc0cdcb9` -> P2 #7 `8b2338f2` -> `01ef474e` -> P2 closure `delulu/p2-closure`; `0` new npm dependencies, `0` merge-introduced test regressions, `0 P0 / 0 P1 / 0 P2`).
 > **Spec Reference:** [SPEC.md](./SPEC.md) (`REQ-001`..`REQ-024`)
 > **Decision Records:** [ADR-001](./decisions/ADR-001-core-mastery-single-writer.md), [ADR-002](./decisions/ADR-002-buffer-then-release-policy-gate.md), [ADR-003](./decisions/ADR-003-java-sandbox-isolation.md), [ADR-004](./decisions/ADR-004-core-ui-web-electron-parity.md), [ADR-005](./decisions/ADR-005-metadata-staging-and-freeze.md).
 
@@ -70,7 +70,7 @@ Respects [eslint.config.mjs:39-72](../../eslint.config.mjs#L39-L72) strictly:
   - `src/core/mastery.ts` (Retention envelope `0.85–0.88`, daily caps `10–20` / `1–2`, missed-week catch-up selector, 5-min low-energy floor)
   - `src/core/mission.ts` (15–20 min countdown math, phase transitions, synthesis diff coverage)
   - `src/core/parking-lot.ts` (Parked tangent validation & schema)
-  - `src/core/anti-crutch.ts` (Raw traceback-dump detector & hypothesis-prompt contract)
+  - `src/core/anti-crutch.ts` (Raw traceback-dump detector, hypothesis-prompt contract & JLS §3.3 Unicode/lexical Java harness multi-declaration collision scanner)
   - `src/core/adhd-cues.ts` (`[TRAP CHECK]` explicit cue, broken-token pinpoint, jargon gloss registry, 1-line verdict parser, 2-part `EarnedProofCheckpoint` validator/renderer per `EX-01`/`EX-02`)
   - Exported via barrel `src/core/index.ts`.
 - **`src/store/` (Filesystem adapters using `src/store/atomic-write.ts` — single server owner):**
@@ -82,9 +82,10 @@ Respects [eslint.config.mjs:39-72](../../eslint.config.mjs#L39-L72) strictly:
   - `src/agent/prompts/adhd/` (Voice/ergonomic prompt segments composed only when ADHD profile is active; never sole enforcement)
   - `src/agent/teacher-agent.ts` (Injects Supervisor rung directive into `systemPrompt` and `beforeToolCall` commitment checks)
 - **`src/server/` (Composition, orchestration, OS process isolation):**
-  - `src/server/supervisor-gate.ts` (Buffer-then-release gate wired into `src/server/pi/ui-stream.ts` + `src/server/chat-handler.ts`, handling 1-retry revision loop across ALL providers)
+  - `src/server/adhd-pre-dispatch.ts` (Shared opt-in `adhdMode` pre-dispatch gate enforcing `409 synthesis_locked` and `422 anti_crutch_hypothesis_required` across `chat-handler.ts`, `jobs.ts` `prepareAndSteerChat`, and `app/api/chats/[id]/steer/route.ts`, while exempting server-originated job/probe-handoff wake steers)
+  - `src/server/supervisor-gate.ts` (Buffer-then-release gate wired into `src/server/pi/ui-stream.ts` + `src/server/chat-handler.ts`, symmetrically filtering `message_start` with deferred start slot framing and `message_update` prose with 1-retry revision loop across ALL providers)
   - `src/server/mastery-service.ts` (Single-writer orchestrator hooked into Teach/Practice settlement, `src/core/graph-deletion.ts`, Synthesis confirm, and Flashcards bridge)
-  - `src/server/java-runner.ts` (Allowlisted `javac`/`javap -c -p`/`java` runner with scrubbed env, `-Xmx256m`, `<=15s`, `64 KiB`, automatic `bwrap`/`unshare --net`)
+  - `src/server/java-runner.ts` (Allowlisted `javac -proc:none`/`javap -c -p`/`java` runner with scrubbed env, `-Xmx256m`, strict `<=15s` remaining budget across steps, `64 KiB`, default-only host isolation memoization, automatic `bwrap`/`unshare --net`)
   - Exported via barrel `src/server/index.ts`.
 - **`app/api/` (Thin HTTP transport importing ONLY `@/src/core` and `@/src/server`):**
   - `app/api/mastery/route.ts`, `app/api/mastery/review/route.ts`, `app/api/missions/[chatId]/route.ts`, `app/api/parking-lot/route.ts`, `app/api/verify/java/route.ts`.

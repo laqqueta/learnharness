@@ -17,7 +17,7 @@ prompts, tools, presentation, algorithms and product policy. Official and extern
 installed plugins use the same host/APIs. No special Flashcards, Coding Questions or
 Drawing Pad domain logic belongs in host infrastructure.
 
-Backend learning APIs share native record interpretation and are read-only, not mandatory
+Backend learning APIs share native record interpretation and are read-only for core session and graph records (with an optional host-injected writable single-writer `mastery` bridge for trusted local plugins), not mandatory
 filesystem access control. Cross-file reads are not transactional. Native user-driven
 source management in the knowledge picker is not a programmable graph-write API.
 
