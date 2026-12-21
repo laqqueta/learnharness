@@ -70,6 +70,10 @@ export interface ServerEvents {
         topic: string;
         data?: unknown;
     };
+    "mastery-changed": Record<string, never>;
+    "mission-changed": {
+        chatId: string;
+    };
 }
 ```
 
@@ -98,6 +102,9 @@ export interface ServerEvents {
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
 - ["plugin-message".data](#serverevents-plugin-messagedata)
+- ["mastery-changed"](#serverevents-mastery-changed)
+- ["mission-changed"](#serverevents-mission-changed)
+- ["mission-changed".chatId](#serverevents-mission-changedchatid)
 
 ### ServerEvents "turn-started"
 
@@ -287,6 +294,30 @@ topic: string;
 
 ```ts
 data?: unknown;
+```
+
+### ServerEvents "mastery-changed"
+
+Single-writer Mastery Ledger changed (review, detach, migration, or settings update).
+
+```ts
+"mastery-changed": Record<string, never>;
+```
+
+### ServerEvents "mission-changed"
+
+Server-anchored Mission Clock / Synthesis Gate state changed for this chat.
+
+```ts
+"mission-changed": {
+    chatId: string;
+};
+```
+
+### ServerEvents "mission-changed".chatId
+
+```ts
+chatId: string;
 ```
 
 ## ServerEventType

@@ -220,8 +220,8 @@ export function SynthesisGate({
 							</ul>
 						</div>
 
-						<div className="rounded border border-amber-500/30 bg-amber-500/5 p-3">
-							<div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+						<div className="rounded border border-warning/30 bg-warning/5 p-3">
+							<div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-warning">
 								<XCircleIcon className="size-3.5" aria-hidden />
 								Missed ({diff.missed.length})
 							</div>

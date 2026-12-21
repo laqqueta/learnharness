@@ -608,7 +608,7 @@ export interface FactorySettings {
 		};
 		expandByDefault: Record<DisclosureKind, boolean>;
 	};
-	graph: Required<GraphSettings>;
+	graph: Required<Omit<GraphSettings, "practiceExtraction">>;
 	compaction: Required<CompactionSettings>;
 }
 
@@ -633,7 +633,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
 	},
-	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, practiceExtraction: false },
+	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 

@@ -304,6 +304,8 @@ export interface ChatSettings {
         id: string;
     };
     thinkingLevel?: ThinkingLevel;
+    adhdMode?: boolean;
+    practiceExtraction?: boolean;
 }
 ```
 
@@ -313,6 +315,8 @@ export interface ChatSettings {
 - [model.provider](#chatsettings-modelprovider)
 - [model.id](#chatsettings-modelid)
 - [thinkingLevel](#chatsettings-thinkinglevel)
+- [adhdMode](#chatsettings-adhdmode)
+- [practiceExtraction](#chatsettings-practiceextraction)
 
 ### ChatSettings model
 
@@ -344,6 +348,22 @@ pi thinking level — must be in the chosen model's supported list
 
 ```ts
 thinkingLevel?: ThinkingLevel;
+```
+
+### ChatSettings adhdMode
+
+Opt-in ADHD Policy Gate & Supervisor FSM enforcement for this session.
+
+```ts
+adhdMode?: boolean;
+```
+
+### ChatSettings practiceExtraction
+
+Opt-in Practice cross-topic KG extraction flag (default false).
+
+```ts
+practiceExtraction?: boolean;
 ```
 
 ## ChatSummary

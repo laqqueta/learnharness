@@ -126,7 +126,7 @@ export function ParkingLotPanel({
 			</div>
 
 			{warning && (
-				<p role="status" className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-300">
+				<p role="status" className="rounded border border-warning/40 bg-warning/10 p-2 text-xs text-warning">
 					{warning}
 				</p>
 			)}

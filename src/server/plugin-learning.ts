@@ -3,7 +3,6 @@ import type { ChatRecord, SideChatThread } from "../core/contracts/chat.ts";
 import type { ChatStore, GraphStore } from "../core/ports.ts";
 import { graphSnapshot } from "../core/graph.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
-import { masteryService } from "./mastery-service.ts";
 
 export interface PluginLearningDeps {
 	directory: string;
@@ -45,6 +44,6 @@ export function createPluginLearningData(deps: PluginLearningDeps): PluginLearni
 			if (!Object.hasOwn(readers, name)) throw new Error("Unknown learning-data file");
 			return readers[name]();
 		},
-		mastery: deps.mastery ?? masteryService.createFlashcardsBridge(),
+		...(deps.mastery ? { mastery: deps.mastery } : {}),
 	};
 }

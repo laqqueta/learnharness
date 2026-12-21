@@ -105,7 +105,7 @@ export interface EffectiveSettings {
 	 *  picker captions and the per-need refusal gates read. */
 	models: Record<ModelSlotName, EffectiveSlot | null>;
 	appearance: EffectiveAppearance;
-	graph: Required<GraphSettings>;
+	graph: Required<Omit<GraphSettings, "practiceExtraction">> & Pick<GraphSettings, "practiceExtraction">;
 	/** Compaction (owner round 14): resolved concrete — absent record
 	 *  section resolves to the factory 150k. */
 	compaction: Required<CompactionSettings>;
@@ -253,7 +253,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			// (pre-redesign record, fresh install) resolves to the factory
 			// 4096; the sanitizer has already clamped/floored any stored value.
 			extractionChunkTokens: graph.extractionChunkTokens ?? FACTORY_SETTINGS.graph.extractionChunkTokens,
-			practiceExtraction: graph.practiceExtraction ?? FACTORY_SETTINGS.graph.practiceExtraction,
+			...(graph.practiceExtraction !== undefined ? { practiceExtraction: graph.practiceExtraction } : {}),
 		},
 		compaction: {
 			thresholdTokens: record?.compaction?.thresholdTokens ?? FACTORY_SETTINGS.compaction.thresholdTokens,

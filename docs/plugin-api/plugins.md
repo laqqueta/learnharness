@@ -23,6 +23,7 @@
 - [PluginInstructions](#plugininstructions)
 - [PluginLearningData](#pluginlearningdata)
 - [PluginManifest](#pluginmanifest)
+- [PluginMasteryBridge](#pluginmasterybridge)
 - [PluginNotification](#pluginnotification)
 - [PluginPageActionContext](#pluginpageactioncontext)
 - [PluginPageWindowRegistration](#pluginpagewindowregistration)
@@ -1634,10 +1635,11 @@ export interface PluginLearningData {
     getSession(id: string): ChatRecord | null;
     graph(): GraphSnapshot;
     readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData[K];
+    mastery?: PluginMasteryBridge;
 }
 ```
 
-**Related types:** [ChatListItem](contracts-chat.md#chatlistitem), [ChatRecord](contracts-chat.md#chatrecord), [GraphSnapshot](contracts-graph.md#graphsnapshot), [PluginGraphFileData](plugins.md#plugingraphfiledata).
+**Related types:** [ChatListItem](contracts-chat.md#chatlistitem), [ChatRecord](contracts-chat.md#chatrecord), [GraphSnapshot](contracts-graph.md#graphsnapshot), [PluginGraphFileData](plugins.md#plugingraphfiledata), [PluginMasteryBridge](plugins.md#pluginmasterybridge).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -1646,6 +1648,7 @@ export interface PluginLearningData {
 - [getSession](#pluginlearningdata-getsession)
 - [graph](#pluginlearningdata-graph)
 - [readGraphFile](#pluginlearningdata-readgraphfile)
+- [mastery](#pluginlearningdata-mastery)
 
 ### PluginLearningData directory
 
@@ -1705,6 +1708,14 @@ readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData
 | `name` | `K` |
 
 **Returns:** `PluginGraphFileData[K]`.
+
+### PluginLearningData mastery
+
+Optional single-writer Mastery Service bridge (ADR-001).
+
+```ts
+mastery?: PluginMasteryBridge;
+```
 
 ## PluginManifest
 
@@ -1810,6 +1821,171 @@ backend?: string;
 
 ```ts
 styles?: string;
+```
+
+## PluginMasteryBridge
+
+Public SDK type, exported as `PluginMasteryBridge`. Import with `import type`; the SDK has no runtime exports.
+
+Narrow single-writer mastery bridge exposed to trusted local plugins (ADR-001).
+
+```ts
+export interface PluginMasteryBridge {
+    migrateLegacyFile(filePath: string): {
+        imported: number;
+        skipped: number;
+        migratedIds: string[];
+    };
+    getRecord(conceptId: string): MasteryRecord | null;
+    getSettings?(): MasterySettings;
+    isDetached(conceptId: string): boolean;
+    recordReview(input: {
+        conceptId: string;
+        rating: FsrsRating;
+        requestId: string;
+        label?: string;
+        statement?: string;
+        graphStatus?: MasteryGraphStatus;
+        nowMs?: number;
+    }): {
+        applied: boolean;
+        deduplicated: boolean;
+        schedule: FsrsSchedule;
+        graphStatus: MasteryGraphStatus;
+    };
+}
+```
+
+**Related types:** [FsrsRating](fsrs6.md#fsrsrating), [FsrsSchedule](fsrs6.md#fsrsschedule), [MasteryGraphStatus](fsrs6.md#masterygraphstatus), [MasteryRecord](fsrs6.md#masteryrecord), [MasterySettings](fsrs6.md#masterysettings).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [migrateLegacyFile](#pluginmasterybridge-migratelegacyfile)
+- [migrateLegacyFile.imported](#pluginmasterybridge-migratelegacyfileimported)
+- [migrateLegacyFile.skipped](#pluginmasterybridge-migratelegacyfileskipped)
+- [migrateLegacyFile.migratedIds](#pluginmasterybridge-migratelegacyfilemigratedids)
+- [getRecord](#pluginmasterybridge-getrecord)
+- [getSettings](#pluginmasterybridge-getsettings)
+- [isDetached](#pluginmasterybridge-isdetached)
+- [recordReview](#pluginmasterybridge-recordreview)
+- [recordReview.applied](#pluginmasterybridge-recordreviewapplied)
+- [recordReview.deduplicated](#pluginmasterybridge-recordreviewdeduplicated)
+- [recordReview.schedule](#pluginmasterybridge-recordreviewschedule)
+- [recordReview.graphStatus](#pluginmasterybridge-recordreviewgraphstatus)
+
+### PluginMasteryBridge migrateLegacyFile
+
+```ts
+migrateLegacyFile(filePath: string): {
+    imported: number;
+    skipped: number;
+    migratedIds: string[];
+};
+```
+
+| Parameter | Type |
+| --- | --- |
+| `filePath` | `string` |
+
+**Returns:** `{         imported: number;         skipped: number;         migratedIds: string[];     }`.
+
+### PluginMasteryBridge migrateLegacyFile.imported
+
+```ts
+imported: number;
+```
+
+### PluginMasteryBridge migrateLegacyFile.skipped
+
+```ts
+skipped: number;
+```
+
+### PluginMasteryBridge migrateLegacyFile.migratedIds
+
+```ts
+migratedIds: string[];
+```
+
+### PluginMasteryBridge getRecord
+
+```ts
+getRecord(conceptId: string): MasteryRecord | null;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `conceptId` | `string` |
+
+**Returns:** `MasteryRecord \| null`.
+
+### PluginMasteryBridge getSettings
+
+```ts
+getSettings?(): MasterySettings;
+```
+
+**Returns:** `MasterySettings`.
+
+### PluginMasteryBridge isDetached
+
+```ts
+isDetached(conceptId: string): boolean;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `conceptId` | `string` |
+
+**Returns:** `boolean`.
+
+### PluginMasteryBridge recordReview
+
+```ts
+recordReview(input: {
+    conceptId: string;
+    rating: FsrsRating;
+    requestId: string;
+    label?: string;
+    statement?: string;
+    graphStatus?: MasteryGraphStatus;
+    nowMs?: number;
+}): {
+    applied: boolean;
+    deduplicated: boolean;
+    schedule: FsrsSchedule;
+    graphStatus: MasteryGraphStatus;
+};
+```
+
+| Parameter | Type |
+| --- | --- |
+| `input` | `{         conceptId: string;         rating: FsrsRating;         requestId: string;         label?: string;         statement?: string;         graphStatus?: MasteryGraphStatus;         nowMs?: number;     }` |
+
+**Returns:** `{         applied: boolean;         deduplicated: boolean;         schedule: FsrsSchedule;         graphStatus: MasteryGraphStatus;     }`.
+
+### PluginMasteryBridge recordReview.applied
+
+```ts
+applied: boolean;
+```
+
+### PluginMasteryBridge recordReview.deduplicated
+
+```ts
+deduplicated: boolean;
+```
+
+### PluginMasteryBridge recordReview.schedule
+
+```ts
+schedule: FsrsSchedule;
+```
+
+### PluginMasteryBridge recordReview.graphStatus
+
+```ts
+graphStatus: MasteryGraphStatus;
 ```
 
 ## PluginNotification

@@ -59,7 +59,7 @@ export function CuePresenter({
 							{parsed.hasTrapCheck && (
 								<span
 									data-testid="cue-trap-check"
-									className="inline-flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300"
+									className="inline-flex items-center gap-1 rounded-full border border-warning/50 bg-warning/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-warning"
 								>
 									<AlertTriangleIcon className="size-3" aria-hidden />
 									TRAP CHECK
@@ -103,7 +103,7 @@ export function CuePresenter({
 			)}
 
 			{openerValidation && !openerValidation.ok && (
-				<p data-testid="cue-opener-cap-warning" className="text-[11px] text-amber-700 dark:text-amber-300">
+				<p data-testid="cue-opener-cap-warning" className="text-[11px] text-warning">
 					{openerValidation.reason}
 				</p>
 			)}
@@ -214,10 +214,10 @@ export function AdhdErgonomicsToolbar({
 					data-testid="autonomy-proposal-bar"
 					role="region"
 					aria-label="Pending autonomy confirmation"
-					className="flex items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5"
+					className="flex items-center justify-between gap-2 rounded border border-warning/40 bg-warning/10 px-2.5 py-1.5"
 				>
 					<span className="text-foreground">
-						<strong className="uppercase tracking-wide text-[10px] text-amber-700 dark:text-amber-300">
+						<strong className="uppercase tracking-wide text-[10px] text-warning">
 							Confirm {proposal.kind.replace(/_/g, " ")}:
 						</strong>{" "}
 						{proposal.summary}

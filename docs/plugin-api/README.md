@@ -29,6 +29,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [contracts-models](contracts-models.md)
 - [contracts-plan](contracts-plan.md)
 - [events](events.md)
+- [fsrs6](fsrs6.md)
 - [native-messages](native-messages.md)
 - [phases](phases.md)
 - [plugin-agents](plugin-agents.md)
@@ -43,6 +44,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [plugins](plugins.md)
 - [question-core](question-core.md)
 - [settings](settings.md)
+- [supervisor-fsm](supervisor-fsm.md)
 - [view](view.md)
 
 ## Public types
@@ -117,6 +119,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginLearningData](plugins.md#pluginlearningdata) | `plugins` |
 | [PluginManifest](plugins.md#pluginmanifest) | `plugins` |
 | [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops) | `plugin-ui` |
+| [PluginMasteryBridge](plugins.md#pluginmasterybridge) | `plugins` |
 | [PluginMenuItem](plugin-ui.md#pluginmenuitem) | `plugin-ui` |
 | [PluginMenuProps](plugin-ui.md#pluginmenuprops) | `plugin-ui` |
 | [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops) | `plugin-ui` |
@@ -261,6 +264,15 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [ServerEvent](events.md#serverevent) — `events`
 - [ServerEvents](events.md#serverevents) — `events`
 - [ServerEventType](events.md#servereventtype) — `events`
+- [FsrsRating](fsrs6.md#fsrsrating) — `fsrs6`
+- [FsrsSchedule](fsrs6.md#fsrsschedule) — `fsrs6`
+- [FsrsState](fsrs6.md#fsrsstate) — `fsrs6`
+- [MasteryGraphStatus](fsrs6.md#masterygraphstatus) — `fsrs6`
+- [MasteryProvenance](fsrs6.md#masteryprovenance) — `fsrs6`
+- [MasteryRecord](fsrs6.md#masteryrecord) — `fsrs6`
+- [MasterySettings](fsrs6.md#masterysettings) — `fsrs6`
+- [MasterySourceType](fsrs6.md#masterysourcetype) — `fsrs6`
+- [OneDayBurstOverride](fsrs6.md#onedayburstoverride) — `fsrs6`
 - [LhMarkerMessage](native-messages.md#lhmarkermessage) — `native-messages`
 - [LhMessage](native-messages.md#lhmessage) — `native-messages`
 - [Phase3](phases.md#phase3) — `phases`
@@ -289,6 +301,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [MODEL_SLOTS](settings.md#model_slots) — `settings`
 - [ModelSlot](settings.md#modelslot) — `settings`
 - [ModelSlotName](settings.md#modelslotname) — `settings`
+- [OutcomeClass](supervisor-fsm.md#outcomeclass) — `supervisor-fsm`
 - [LhViewMessage](view.md#lhviewmessage) — `view`
 - [LhViewPart](view.md#lhviewpart) — `view`
 
@@ -296,4 +309,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **180 public types**, **57 supporting declarations**, **1082 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **181 public types**, **67 supporting declarations**, **1131 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
