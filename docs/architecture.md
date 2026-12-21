@@ -45,7 +45,9 @@ The stored record has two projections:
 
 Pi seeds the system prompt/tools at construction; that synthetic system message is not persisted. New turns therefore get current instructions. The app does not use the AI SDK's client-transcript replacement or `addToolOutput` loop.
 
-Settlement persists new native messages, plan snapshots, and usage, including partial output on abort. Failed input writes refuse inference; failed reply writes are surfaced before the terminal and do not masquerade as successful empty turns. Cleanup releases liveness. A memory-only failure notice can inform reattaching views without fabricating saved transcript content.
+Settlement persists new native messages, plan snapshots, and usage, including partial output on abort. Failed input writes refuse inference; failed reply writes are surfaced before the terminal and do not masquerade as successful empty turns. Cleanup releases liveness. A memory-only failure notice can inform reattaching views without fabricating saved transcript content. On settled Teach and Practice turns, [`mastery-service.ts`](../src/server/mastery-service.ts) reconciles mastery outcomes from the full persisted transcript into the single-writer FSRS-6 ledger (and reconciles KG deletions and Flashcards bridge reviews).
+
+When opt-in `adhdMode` is enabled, [`chat-handler.ts`](../src/server/chat-handler.ts) additionally runs pre-dispatch mission-lock (`409` while `synthesis_locked`) and [`anti-crutch.ts`](../src/core/anti-crutch.ts) (`422` on repeated raw traceback dumps without a hypothesis) guards, attaches [`supervisor-gate.ts`](../src/server/supervisor-gate.ts) to [`pi/ui-stream.ts`](../src/server/pi/ui-stream.ts) (streaming `thinking` live while buffering learner-facing `text` until `message_end` policy validation with at most one revision pass plus deterministic redaction fallback across Pi, Claude Code, ChatGPT, and Antigravity ACP), and advances the compaction-proof Supervisor FSM on settle. Grounded Java/DSA code checks run through [`java-runner.ts`](../src/server/java-runner.ts) (`POST /api/verify/java`) using strictly allowlisted `javac`/`javap`/`java`, scrubbed minimal environment, `-Xmx256m`, `<=15s` timeout with POSIX `-pgid` `SIGKILL`, `64 KiB` UTF-8-safe output cap, `0700` disposable `mkdtemp`, and automatic Linux isolation tiers (`bwrap_net_fs` with minimal read-only binds -> `unshare_net` -> `process_hardened_only` with mandatory visible `isolationNotice`).
 
 ### Streaming and recovery
 
@@ -173,6 +175,10 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 | Conversations, plans, usage, image snapshots, side questions | `chats/*.json` |
 | Worker computation and delivery obligations | `jobs/*.json` |
 | Propositions, chains, checkpoints, coverage | `graph/{nodes,chains,sessions,coverage}.jsonl` |
+| Single-writer FSRS-6 mastery ledger and snapshot | `mastery/{events.jsonl,state.json}` |
+| Per-chat Supervisor FSM sidecar (compaction-proof) | `supervisor/<chatId>.json` |
+| Per-chat Mission Clock and Synthesis Gate state | `missions/<chatId>.json` |
+| Decoupled Tangent Parking Lot items (never injected into LLM context) | `parking-lot/items.json` |
 | Sources, organization, positions, render preferences | JSON maps under `graph/` |
 | Preferences and prompt overrides | `settings.json`, `prompts/` |
 | Core plugin writable records | `core-plugin-data/<id>/` |

@@ -29,3 +29,8 @@ xai-credentials.json*
 
 # dev-fresh launcher scratch (fresh-user sim): disposable per launch
 .fresh-data/
+
+# Local agent skills, session handoffs & reference research report (never commit)
+.agents/
+__report/
+HANDOFF.md
