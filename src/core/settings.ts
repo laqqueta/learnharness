@@ -407,6 +407,8 @@ export interface AgentSettings {
 	 *  the current policy is read per new tool call/job start. Existing
 	 *  sensitive-location/credential denials always win, not a whole-data ban. */
 	fileAccess?: FileAccessSettings;
+	/** Opt-in ADHD Policy Gate & Supervisor FSM mode (absent = false). */
+	adhdMode?: boolean;
 }
 
 /** Markdown-rendering knobs — the bare-bones set (owner decision). */
@@ -531,6 +533,8 @@ export interface GraphSettings {
 	 *  delays extraction — the user's stated cost/thoroughness tradeoff,
 	 *  not a misconfiguration to police. */
 	extractionChunkTokens?: number;
+	/** Opt-in Practice cross-topic KG extraction (default false). */
+	practiceExtraction?: boolean;
 }
 
 /**
@@ -629,7 +633,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
 	},
-	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
+	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, practiceExtraction: false },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 
@@ -842,6 +846,8 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 		const parsed = parseFileAccessSettings(raw.fileAccess);
 		out.fileAccess = parsed.ok ? parsed.settings : { restricted: true, folders: [] };
 	}
+	const adhdMode = boolOrDrop(raw.adhdMode);
+	if (adhdMode !== undefined) out.adhdMode = adhdMode;
 	return out;
 }
 
@@ -924,6 +930,8 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 	if (typeof rawTokens === "number" && Number.isFinite(rawTokens) && rawTokens > 0) {
 		out.extractionChunkTokens = Math.max(EXTRACTION_CHUNK_TOKENS_FLOOR, Math.floor(rawTokens));
 	}
+	const practiceExtraction = boolOrDrop(raw.practiceExtraction);
+	if (practiceExtraction !== undefined) out.practiceExtraction = practiceExtraction;
 	return out;
 }
 

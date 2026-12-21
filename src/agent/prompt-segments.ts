@@ -99,17 +99,36 @@ export function listSourceSegments(agent: PromptAgent): Array<{ path: string; sh
 	return segments;
 }
 
+/** List the opt-in ADHD additive prompt segments (src/agent/prompts/adhd/*.md).
+ *  Default sessions never load these; only composed when adhdMode === true (T10). */
+export function listAdhdSourceSegments(): Array<{ path: string; shared: boolean; file: string }> {
+	const adhdDir = path.join(PROMPTS_DIR, "adhd");
+	if (!fs.existsSync(adhdDir)) return [];
+	return fs
+		.readdirSync(adhdDir)
+		.filter((f) => FRAGMENT_RE.test(f))
+		.sort()
+		.map((f) => ({ path: `adhd/${f}`, shared: true, file: path.join(adhdDir, f) }));
+}
+
 /**
  * The effective segment view for one agent — every segment with its source
  * text, override text, and effective switch state. `switches` is the
  * settings record's agent.prompts map (absent key = off); enabled =
  * switch on AND the override file exists.
+ *
+ * When `options.adhdMode` is true, appends the additive opt-in `adhd/` profile
+ * segments without altering any existing default segments.
  */
 export function effectivePromptSegments(
 	agent: PromptAgent,
 	switches: Record<string, boolean>,
+	options?: { adhdMode?: boolean },
 ): PromptSegmentInfo[] {
-	return listSourceSegments(agent).map((segment) => {
+	const sources = options?.adhdMode
+		? [...listSourceSegments(agent), ...listAdhdSourceSegments()]
+		: listSourceSegments(agent);
+	return sources.map((segment) => {
 		let sourceText: string;
 		try {
 			sourceText = fs.readFileSync(segment.file, "utf-8");

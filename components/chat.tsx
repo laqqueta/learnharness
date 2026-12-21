@@ -112,6 +112,21 @@ import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/componen
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
+import { MissionClock } from "@/components/adhd/mission-clock";
+import { SynthesisGate } from "@/components/adhd/synthesis-gate";
+import { ParkingLotPanel } from "@/components/adhd/parking-lot-panel";
+import { AdhdErgonomicsToolbar, CuePresenter } from "@/components/adhd/cue-presenter";
+import {
+	attachFirstUseJargonGlosses,
+	computeMicroNoveltySuggestion,
+	createAutonomyProposal,
+	isChatSendBlockedByMission,
+	isTranscriptVeilActive,
+	resolveAutonomyProposal,
+	type AutonomyProposal,
+	type JargonEntry,
+	type MissionState,
+} from "@/src/core";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
@@ -282,6 +297,7 @@ export function Chat({
 	initiallyInFlight,
 	initiallyCompacting = false,
 	initialConfigured = false,
+	initialAdhdMode = false,
 	kind = "teach",
 }: {
 	chatId: string;
@@ -308,7 +324,26 @@ export function Chat({
 	 *  it (BYOK, owner 2026-09-22). The server gate stays the truth; this
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
+	/** Opt-in ADHD mode flag resolved server-side (default false). */
+	initialAdhdMode?: boolean;
 }) {
+	const [missionState, setMissionState] = useState<MissionState | null>(null);
+	const [showSynthesisDiff, setShowSynthesisDiff] = useState(false);
+	const [parkingLotOpen, setParkingLotOpen] = useState(false);
+	const [adhdSplitLayout, setAdhdSplitLayout] = useState(true);
+	const [autonomyProposals, setAutonomyProposals] = useState<AutonomyProposal[]>([]);
+	const synthesisLocked = initialAdhdMode && isTranscriptVeilActive(missionState, Date.now());
+	useEffect(() => {
+		if (!initialAdhdMode) return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.altKey && (e.key === "p" || e.key === "P")) {
+				e.preventDefault();
+				setParkingLotOpen((prev) => !prev);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [initialAdhdMode]);
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
@@ -1278,7 +1313,7 @@ export function Chat({
 	// recovers from it. Later compaction requires new input instead.
 	const retryable = !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
-	const sendAllowed = !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
+	const sendAllowed = !(initialAdhdMode && isChatSendBlockedByMission(missionState, Date.now())) && !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
 	const pendingThinkingTarget = thinkingTarget();
@@ -1437,6 +1472,30 @@ export function Chat({
 	// The session's live plan (drives the top-bar chip; the marginalia
 	// derives its own from the same transcript).
 	const planTree = useMemo(() => latestTree(messages), [messages]);
+	const sessionJargonGlosses = useMemo(() => {
+		const byPart = new Map<string, JargonEntry[]>();
+		if (!initialAdhdMode) return byPart;
+		let seen: string[] = [];
+		for (const msg of messages) {
+			if (msg.role !== "assistant") continue;
+			for (let pi = 0; pi < msg.parts.length; pi++) {
+				const part = msg.parts[pi];
+				if (part?.type !== "text" || !part.text?.trim()) continue;
+				const res = attachFirstUseJargonGlosses(part.text, seen);
+				seen = res.seenTerms;
+				if (res.newlyGlossed.length > 0) {
+					byPart.set(part.id ?? `${msg.id}:${pi}`, res.newlyGlossed);
+				}
+			}
+		}
+		return byPart;
+	}, [initialAdhdMode, messages]);
+	const noveltySuggestion = useMemo(() => {
+		if (!initialAdhdMode) return null;
+		const firstTs = nativeMessages[0]?.timestamp;
+		if (typeof firstTs !== "number") return null;
+		return computeMicroNoveltySuggestion({ lastRotationMs: firstTs, nowMs: Date.now() });
+	}, [initialAdhdMode, nativeMessages]);
 	const planTeachingSteps = useMemo(() => planOpen ? firstTeachingStepByNode(messages) : null, [planOpen, messages]);
 	const planNodeLink = (nodeId: string) => {
 		const step = planTeachingSteps?.get(nodeId);
@@ -1863,7 +1922,7 @@ export function Chat({
 		return id ? { id, kind, streaming, author } : undefined;
 	};
 
-	const renderAssistantPart = (part: LhViewPart, key: TranscriptEntry["key"]): TranscriptEntry[] => {
+	const renderAssistantPart = (part: LhViewPart, key: TranscriptEntry["key"], messageId?: string, partIndex?: number): TranscriptEntry[] => {
 		const streaming = part.state === "input-streaming" || (part.id !== undefined && part.id === activeMarkdownPartId);
 		const entry = (node: ReactNode, kind: TranscriptEntryKind, actionKind?: PluginTranscriptEntry["kind"], before?: TranscriptEntry | null): TranscriptEntry[] => {
 			const item = { key, kind, node, rail: actionKind !== undefined, descriptor: actionKind
@@ -1888,10 +1947,22 @@ export function Chat({
 				const sourceId = textPartMessageId(part.id);
 				const jumpId = sourceTextJumpId(part, sourceTextParts);
 				const blank = !part.text?.trim();
+				const glossKey = part.id ?? (messageId !== undefined && partIndex !== undefined ? `${messageId}:${partIndex}` : undefined);
+				const glossedTerms = glossKey ? sessionJargonGlosses.get(glossKey) : undefined;
 				return entry(
 					<div id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage" data-transcript-anchor={blank ? "" : undefined}
 						data-transcript-entry-text={blank ? undefined : ""}>
-						{!blank && <MessageResponse streaming={streaming}>{part.text}</MessageResponse>}
+						{!blank && (initialAdhdMode && !streaming ? (
+							<CuePresenter
+								text={part.text ?? ""}
+								splitLayout={adhdSplitLayout}
+								glossedTerms={glossedTerms}
+								isOpenerTurn={sourceId === messages.find((m) => m.role === "assistant")?.id}
+								renderMarkdown={(md) => <MessageResponse streaming={false}>{md}</MessageResponse>}
+							/>
+						) : (
+							<MessageResponse streaming={streaming}>{part.text}</MessageResponse>
+						))}
 					</div>, blank ? "anchor" : "prose", blank ? undefined : "message",
 				);
 			}
@@ -2006,7 +2077,7 @@ export function Chat({
 				thoughtFromThisTurn ||= sourceId !== undefined && !canonicalSourceIds.has(sourceId);
 				continue;
 			}
-			for (const entry of renderAssistantPart(part, transcriptIds.part(part) ?? part.id ?? pi)) add(entry);
+			for (const entry of renderAssistantPart(part, transcriptIds.part(part) ?? part.id ?? pi, m.id, pi)) add(entry);
 		}
 		flushThinking(true);
 		const tailSegment = side?.get(m.parts.length);
@@ -2253,8 +2324,74 @@ export function Chat({
 					) : (
 						<PhaseChip phase={phases.at(-1) ?? "probe"} />
 					)}
+					{initialAdhdMode && (
+						<>
+							<MissionClock
+								chatId={chatId}
+								enabled={initialAdhdMode}
+								fallbackPrompt={titleText}
+								mission={missionState}
+								onMissionChange={setMissionState}
+							/>
+							<button
+								type="button"
+								data-testid="park-tangent-toggle"
+								onClick={() => setParkingLotOpen((prev) => !prev)}
+								title="Open Tangent Parking Lot (Alt+P)"
+								className="lh-no-drag flex h-6 shrink-0 cursor-pointer items-center rounded-full border border-border px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								Park Tangent
+							</button>
+						</>
+					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
+
+				{initialAdhdMode && (
+					<AdhdErgonomicsToolbar
+						splitLayout={adhdSplitLayout}
+						onToggleSplitLayout={() => setAdhdSplitLayout((prev) => !prev)}
+						pendingProposals={autonomyProposals}
+						noveltySuggestion={noveltySuggestion}
+						onProposeTimerExtend={
+							missionState && missionState.phase !== "synthesis_locked"
+								? () =>
+										setAutonomyProposals((prev) => [
+											...prev,
+											createAutonomyProposal({
+												id: `prop_timer_${Date.now()}`,
+												kind: "timer_extend",
+												summary: "Switch active mission cap to 20 minutes",
+												payload: { durationMs: 1_200_000 },
+												nowMs: Date.now(),
+											}),
+										])
+								: undefined
+						}
+						onResolveProposal={(id, decision) => {
+							const target = autonomyProposals.find((p) => p.id === id);
+							setAutonomyProposals((prev) =>
+								prev.map((p) => (p.id === id ? resolveAutonomyProposal(p, decision, Date.now()) : p)),
+							);
+							if (decision === "confirm" && target?.kind === "timer_extend") {
+								void (async () => {
+									try {
+										const res = await fetch(`/api/missions/${encodeURIComponent(chatId)}`, {
+											method: "POST",
+											headers: { "Content-Type": "application/json" },
+											body: JSON.stringify({ action: "extend" }),
+										});
+										if (!res.ok) return;
+										const data = (await res.json()) as { mission?: MissionState };
+										if (data.mission) setMissionState(data.mission);
+									} catch {
+										// Keep last authoritative mission state on transient failure.
+									}
+								})();
+							}
+						}}
+					/>
+				)}
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
@@ -2262,7 +2399,14 @@ export function Chat({
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
-						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
+						<div
+							ref={transcriptColumnRef}
+							data-session-find-root=""
+							data-adhd-split-layout={initialAdhdMode ? (adhdSplitLayout ? "on" : "off") : undefined}
+							data-synthesis-locked={synthesisLocked ? "true" : undefined}
+							aria-hidden={synthesisLocked || undefined}
+							className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4${synthesisLocked ? " pointer-events-none select-none opacity-10 blur-md" : ""}`}
+						>
 							{renderTranscriptFlow([...transcriptRows.map(({ message, index }) => renderTranscriptMessage(message, index)), { key: "session-tail:", entries: transcriptTail }], transcriptPluginActions)}
 						</div>
 
@@ -2454,10 +2598,32 @@ export function Chat({
 					/>
 				)}
 				</SurfaceRegion>
+				{initialAdhdMode && missionState && (synthesisLocked || showSynthesisDiff) && (
+					<SynthesisGate
+						chatId={chatId}
+						mission={missionState}
+						planNodeLabels={planTree ? planTree.nodes.map((n) => n.title) : []}
+						onMissionChange={(next) => {
+							setMissionState(next);
+							if (next.phase === "completed") setShowSynthesisDiff(true);
+							if (next.phase === "deferred") setShowSynthesisDiff(false);
+						}}
+						onCloseDiff={() => setShowSynthesisDiff(false)}
+					/>
+				)}
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
 				</div>
 			</div>
 			<RightPanelRegion regionRef={rightPanelRef} onNativeClose={closeSideThread} onNativeFloat={floatSideThread} nativeTarget={surfaceTarget}
+				parkingLot={initialAdhdMode && parkingLotOpen ? (
+					<ParkingLotPanel
+						sourceChatId={chatId}
+						onPromoted={(promotedChatId) => {
+							router.push(`/chat/${encodeURIComponent(promotedChatId)}`);
+						}}
+					/>
+				) : undefined}
+				onParkingLotClose={() => setParkingLotOpen(false)}
 				nativeThread={sideThread.state?.mode === "panel" ? { threadId: sideThread.state.threadId, segmentId: sideThread.state.segmentId } : undefined}
 				nativeRestored={sideThread.state?.restored} native={sideThread.state?.mode === "panel" && (
 				<SideThreadPanel>

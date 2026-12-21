@@ -67,6 +67,10 @@ export interface ChatSettings {
 	/** pi thinking level — must be in the chosen model's supported list
 	 *  (getSupportedThinkingLevels; enforced by the settings route). */
 	thinkingLevel?: ThinkingLevel;
+	/** Opt-in ADHD Policy Gate & Supervisor FSM enforcement for this session. */
+	adhdMode?: boolean;
+	/** Opt-in Practice cross-topic KG extraction flag (default false). */
+	practiceExtraction?: boolean;
 }
 
 

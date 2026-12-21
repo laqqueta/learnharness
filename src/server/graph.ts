@@ -6,12 +6,17 @@ import { graphCostSummary } from "../core/cost-summary.ts";
 import { graphSnapshot } from "../core/graph.ts";
 import { birthSessionPartition } from "../core/session-clusters.ts";
 import {
+	deleteChatTraces,
 	deleteNodeTraces,
+	deleteSourcesTraces,
+	type ChatDeleteMode,
+	type ChatDeletionStats,
 	type NodeDeletionStats,
 } from "../core/graph-deletion.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { callCost } from "./pricing.ts";
+import { masteryService } from "./mastery-service.ts";
 
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
@@ -118,6 +123,38 @@ export function deleteGraphNode(nodeId: string): NodeDeleteOutcome {
 	if (stats === null) {
 		return { ok: false, status: 404, code: "not_found", error: "No such node" };
 	}
+	masteryService.reconcileDeletedNodes([nodeId]);
 	return { ok: true, stats, graphRevision: graphRevision() };
+}
+
+/**
+ * Synchronous KG deletion wrappers reconciling the single-writer Mastery
+ * Ledger (`data/mastery/`) in the same server operation so deleted KG nodes
+ * transition to `graphStatus: "detached"` without losing FSRS-6 history (REQ-008).
+ */
+export function deleteChatTracesWithMastery(
+	chatId: string,
+	mode: ChatDeleteMode,
+): ChatDeletionStats {
+	const beforeIds = new Set(stores.graphStore.readNodes().map((n) => n.id));
+	const stats = deleteChatTraces(stores.graphStore, chatId, mode);
+	if (mode === "delete-nodes" && stats.nodesRemoved > 0) {
+		const afterIds = new Set(stores.graphStore.readNodes().map((n) => n.id));
+		masteryService.reconcileDeletedNodesBySnapshot(beforeIds, afterIds);
+	}
+	return stats;
+}
+
+export function deleteSourcesTracesWithMastery(
+	sourceIds: ReadonlySet<string>,
+	mode: ChatDeleteMode,
+): ChatDeletionStats {
+	const beforeIds = new Set(stores.graphStore.readNodes().map((n) => n.id));
+	const stats = deleteSourcesTraces(stores.graphStore, sourceIds, mode);
+	if (mode === "delete-nodes" && stats.nodesRemoved > 0) {
+		const afterIds = new Set(stores.graphStore.readNodes().map((n) => n.id));
+		masteryService.reconcileDeletedNodesBySnapshot(beforeIds, afterIds);
+	}
+	return stats;
 }
 

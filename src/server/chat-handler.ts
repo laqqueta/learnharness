@@ -60,7 +60,18 @@ import { savedSessionMemory } from "./session-query/evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { clearForegroundTurnRequirement, registerTurn, rememberTurnFailure, requireForegroundTurn, settledTurnResponse, turnFailure, turnRequiresForeground, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
+import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf, activeProblemOf } from "../core/native-messages.ts";
+import {
+	formatSupervisorDirective,
+	transitionSupervisorState,
+	type SupervisorState,
+} from "../core/supervisor/fsm.ts";
+import { evaluateAntiCrutchGate } from "../core/anti-crutch.ts";
+import { isChatSendBlockedByMission } from "../core/mission.ts";
+import { supervisorStore } from "../store/supervisor.ts";
+import { missionStore } from "../store/mission.ts";
+import { createSupervisorGate, hashCommitment } from "./supervisor-gate.ts";
+import { masteryService } from "./mastery-service.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
@@ -311,6 +322,57 @@ export async function handleChatInput(
 	// A known settlement failure in this process must not reach a grader.
 	// Cached CLI authority is not needed to answer a canonical pending pose.
 	if (preliminaryPoseError) return Response.json({ error: preliminaryPoseError }, { status: 409 });
+
+	// ADHD opt-in pre-dispatch gates (T8 synthesis veil + T11 Anti-Crutch Guard).
+	// Runs strictly BEFORE LLM dispatch and leaves adhdMode === false completely untouched.
+	if (input.type === "text") {
+		const preDispatchAdhdMode = record.settings?.adhdMode ?? effectiveSettings().agent.adhdMode ?? false;
+		if (preDispatchAdhdMode) {
+			const activeMission = missionStore.read(chatId);
+			if (isChatSendBlockedByMission(activeMission, Date.now())) {
+				return Response.json(
+					{
+						code: "synthesis_locked",
+						error: "Mission timer reached 0. Submit or explicitly defer the 3-minute recall gate before sending new messages.",
+					},
+					{ status: 409 },
+				);
+			}
+			const priorUserTexts = record.messages
+				.filter((m) => m.role === "user")
+				.map((m) => {
+					if (typeof m.content === "string") return m.content;
+					if (Array.isArray(m.content)) {
+						return m.content
+							.filter(
+								(part): part is { type: "text"; text: string } =>
+									typeof part === "object" &&
+									part !== null &&
+									part.type === "text" &&
+									typeof part.text === "string",
+							)
+							.map((part) => part.text)
+							.join("\n");
+					}
+					return "";
+				})
+				.filter((t) => t.trim().length > 0);
+			const antiCrutch = evaluateAntiCrutchGate({
+				currentText: input.text,
+				priorUserTexts,
+			});
+			if (antiCrutch.blocked) {
+				return Response.json(
+					{
+						code: "anti_crutch_hypothesis_required",
+						error: antiCrutch.prompt,
+						consecutiveDumps: antiCrutch.consecutiveDumps,
+					},
+					{ status: 422 },
+				);
+			}
+		}
+	}
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input);
 		if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
@@ -803,12 +865,142 @@ export async function handleChatInput(
 			: savedCount;
 		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;
 	};
+function resolveCommittedAnswerFromMessages(messages: readonly LhMessage[]): string | undefined {
+	const activeProblem = activeProblemOf(messages, true);
+	const problemInput = activeProblem?.input as { modelSolution?: unknown } | undefined;
+	if (typeof problemInput?.modelSolution === "string" && problemInput.modelSolution.trim().length > 0) {
+		return problemInput.modelSolution;
+	}
+	// Also inspect the latest unresolved Teach `explain` or `quiz` call carrying a committed answer.
+	const answeredIds = new Set<string>();
+	for (const msg of messages) {
+		if ((msg as { role?: string }).role === "toolResult") {
+			const callId = (msg as { toolCallId?: unknown }).toolCallId;
+			if (typeof callId === "string") answeredIds.add(callId);
+		}
+	}
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const msg = messages[i] as { role?: string; content?: unknown };
+		if (msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
+		for (let j = msg.content.length - 1; j >= 0; j--) {
+			const block = msg.content[j] as { type?: string; id?: string; name?: string; arguments?: Record<string, unknown> };
+			if (block?.type !== "toolCall" || !block.id || answeredIds.has(block.id)) continue;
+			if (block.name !== "explain" && block.name !== "quiz") continue;
+			const args = block.arguments;
+			const committed = args?.committedAnswer ?? args?.modelSolution;
+			if (typeof committed === "string" && committed.trim().length > 0) {
+				return committed;
+			}
+		}
+	}
+	return undefined;
+}
+
+interface SettledSupervisorOutcome {
+	conceptId: string | null;
+	passed: boolean;
+	hintUsed: boolean;
+}
+
+function extractSettledSupervisorOutcome(
+	fullTranscript: readonly LhMessage[],
+	stamped: readonly LhMessage[],
+	kind: "teach" | "practice",
+): SettledSupervisorOutcome | null {
+	const stampedIds = new Set(stamped.map((m) => m.id));
+	if (kind === "practice") {
+		let activeTarget: string | null = null;
+		let latest: SettledSupervisorOutcome | null = null;
+		for (const msg of fullTranscript) {
+			const assistant = msg as { role?: string; id?: string; content?: unknown };
+			if (assistant.role !== "assistant" || !Array.isArray(assistant.content)) continue;
+			for (const block of assistant.content as Array<{ type?: string; name?: string; arguments?: Record<string, unknown> }>) {
+				if (block.type !== "toolCall") continue;
+				if (block.name === "problem" && Array.isArray(block.arguments?.target)) {
+					const first = block.arguments.target.find((t): t is string => typeof t === "string" && t.length > 0);
+					activeTarget = first ?? null;
+				} else if (block.name === "conclude" && stampedIds.has(msg.id)) {
+					const raw = typeof block.arguments?.outcome === "string" ? block.arguments.outcome.toLowerCase() : "";
+					if (raw === "dismissed") continue;
+					const passed = raw === "solved" || raw === "clean" || raw === "correct" || raw === "passed";
+					const hintUsed = raw === "solvedwithhints" || raw === "hinted" || raw === "assisted" || raw === "partial";
+					latest = { conceptId: activeTarget, passed: passed || hintUsed, hintUsed };
+				}
+			}
+		}
+		return latest;
+	}
+
+	const callConceptById = new Map<string, string>();
+	for (const msg of fullTranscript) {
+		const assistant = msg as { role?: string; content?: unknown };
+		if (assistant.role !== "assistant" || !Array.isArray(assistant.content)) continue;
+		for (const block of assistant.content as Array<{ type?: string; id?: string; arguments?: Record<string, unknown> }>) {
+			if (block.type !== "toolCall" || !block.id) continue;
+			const nodeId =
+				typeof block.arguments?.nodeId === "string" && block.arguments.nodeId.trim().length > 0
+					? block.arguments.nodeId.trim()
+					: typeof block.arguments?.conceptId === "string" && block.arguments.conceptId.trim().length > 0
+						? block.arguments.conceptId.trim()
+						: null;
+			if (nodeId) callConceptById.set(block.id, nodeId);
+		}
+	}
+
+	let latest: SettledSupervisorOutcome | null = null;
+	for (const msg of stamped) {
+		const tr = msg as { role?: string; toolCallId?: string; isError?: boolean; details?: Record<string, unknown> | null };
+		if (tr.role !== "toolResult" || tr.isError) continue;
+		const details = tr.details;
+		if (!details || typeof details !== "object") continue;
+		const verdict = typeof details.verdict === "string" ? details.verdict.toLowerCase() : null;
+		const explicitCorrect = typeof details.correct === "boolean" ? details.correct : null;
+		if (verdict === null && explicitCorrect === null) continue;
+		const conceptId =
+			(typeof tr.toolCallId === "string" ? callConceptById.get(tr.toolCallId) : undefined) ??
+			(typeof details.nodeId === "string" ? details.nodeId : null) ??
+			(typeof details.conceptId === "string" ? details.conceptId : null);
+		const passed =
+			verdict !== null
+				? verdict === "correct" || verdict === "clean" || verdict === "right" || verdict === "pass"
+				: explicitCorrect === true;
+		const hintUsed = verdict === "partial" || verdict === "hinted";
+		latest = { conceptId, passed: passed || hintUsed, hintUsed };
+	}
+	return latest;
+}
+
+const adhdMode = record.settings?.adhdMode ?? effective.agent.adhdMode ?? false;
+	let supervisorState: SupervisorState | null = null;
+	let activeModelSolution: string | undefined;
+	if (adhdMode) {
+		supervisorState = supervisorStore.readOrCreate(chatId, Date.now());
+		activeModelSolution = resolveCommittedAnswerFromMessages(agentMessages);
+	}
+	const priorAssistantTurns = record.messages.filter((m) => (m as { role?: string }).role === "assistant").length;
+	let turnRevisionCount = 0;
+	const supervisorGate =
+		adhdMode && supervisorState
+			? createSupervisorGate({
+					chatId,
+					enabled: true,
+					adhdMode: true,
+					rungCeiling: supervisorState.currentRung,
+					modelSolution: activeModelSolution,
+					turnIndex: priorAssistantTurns + 1,
+					onTelemetry: (telemetry) => {
+						if (telemetry.revisionAttempted) turnRevisionCount += 1;
+					},
+				})
+			: undefined;
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
 	const agentOpts: AgentBuildOptions = {
 		pluginContributions,
 		engine,
 		callPurpose,
 		requestCycle,
+		...(supervisorState ? { supervisorDirective: formatSupervisorDirective(supervisorState) } : {}),
+		...(adhdMode ? { adhdMode: true } : {}),
 		...(nativeAcp ? {
 			acpResume: {
 				resume: stores.chatStore.getChat(chatId)?.antigravityResume,
@@ -976,6 +1168,7 @@ export async function handleChatInput(
 		const handle = runPiTurn({
 			agent: constructed,
 			requestCycle,
+			...(supervisorGate ? { supervisorGate } : {}),
 			// The next-turn SDK hook covers internal calls. The steering poll
 			// supplies the same fresh cargo on the first/recovery call, with
 			// normal lifecycle events and no extra provider request.
@@ -1040,6 +1233,49 @@ export async function handleChatInput(
 				});
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted, writeOptions);
 				stampedThisTurn = stamped;
+				const fullTranscript = stores.chatStore.getChat(chatId)?.messages ?? stamped;
+				const sessionKind = record.kind === "practice" ? "practice" : "teach";
+				if (!isAborted && (!requestCycle || requestCycle.dispatched)) {
+					masteryService.recordTurnOutcomesFromTranscript(
+						chatId,
+						sessionKind,
+						fullTranscript,
+					);
+				}
+				if (adhdMode && supervisorState) {
+					const latestSolution = resolveCommittedAnswerFromMessages(fullTranscript);
+					const nextCommitmentHash =
+						typeof latestSolution === "string" && latestSolution.trim().length > 0
+							? hashCommitment(latestSolution)
+							: null;
+					const nowMs = Date.now();
+					const settledOutcome = !isAborted
+						? extractSettledSupervisorOutcome(fullTranscript, stamped, sessionKind)
+						: null;
+					let nextState: SupervisorState = supervisorState;
+					if (settledOutcome) {
+						const stabilityDays = settledOutcome.conceptId
+							? masteryService.getRecord(settledOutcome.conceptId, nowMs)?.schedule.stability ?? 0
+							: 0;
+						const transitioned = transitionSupervisorState(supervisorState, {
+							chatId,
+							nowMs,
+							conceptId: settledOutcome.conceptId,
+							action: "attempt",
+							passed: settledOutcome.passed,
+							hintUsed: settledOutcome.hintUsed,
+							conceptStabilityDays: stabilityDays,
+							activeCommitmentHash: nextCommitmentHash,
+						});
+						nextState = transitioned.state;
+					}
+					supervisorStore.write({
+						...nextState,
+						activeCommitmentHash: nextCommitmentHash,
+						revisionCountThisTurn: turnRevisionCount,
+						updatedAt: new Date(nowMs).toISOString(),
+					});
+				}
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar
 				// refolds this on the client after the turn settles. The
@@ -1056,10 +1292,16 @@ export async function handleChatInput(
 				}
 				// GRAPH GATE (settings-storage wave, 2026-09-19): the write channel —
 				// extraction, its auditor — dies with the master switch.
-				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
-				// no extraction, no graph, no coverage (v1: the session itself
-				// is the deliverable).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph)) {
+				// PRACTICE (owner, 2026-10-04 + T5 REQ-007): practice sessions skip
+				// extraction by default unless explicitly opted in via
+				// chat.settings.practiceExtraction or settings.graph.practiceExtraction.
+				const practiceExtractionOptIn =
+					record.settings?.practiceExtraction ?? effective.graph.practiceExtraction ?? false;
+				if (
+					(!requestCycle || requestCycle.dispatched) &&
+					(record.kind !== "practice" || practiceExtractionOptIn) &&
+					extractionEnabled(effective.graph)
+				) {
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
