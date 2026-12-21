@@ -72,3 +72,46 @@ export { antigravityInstallationResponse } from "./antigravity.ts";
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
+export { supervisorStore, createSupervisorStore, type SupervisorStore } from "../store/supervisor.ts";
+export {
+	createSupervisorGate,
+	buildRevisionPrompt,
+	extractAssistantProse,
+	replaceAssistantProse,
+	stripAssistantTextForBuffer,
+	hashCommitment,
+	type SupervisorGateOptions,
+	type SupervisorGateTelemetry,
+	type SupervisorTurnGate,
+} from "./supervisor-gate.ts";
+export { masteryStore, createMasteryStore, type MasteryStore } from "../store/mastery.ts";
+export {
+	masteryService,
+	createMasteryService,
+	type MasteryService,
+	type RecordMasteryReviewInput,
+	type RecordMasteryReviewResult,
+	type LegacyMigrationResult,
+} from "./mastery-service.ts";
+export {
+	missionStore,
+	createMissionStore,
+	isValidMissionChatId,
+	type MissionStore,
+} from "../store/mission.ts";
+export {
+	parkingLotStore,
+	createParkingLotStore,
+	type ParkingLotStore,
+	type ParkingLotReadResult,
+} from "../store/parking-lot.ts";
+export {
+	runJavaVerification,
+	resolveJavaToolchain,
+	buildScrubbedJavaEnv,
+	detectLinuxIsolation,
+	decodeBoundedUtf8,
+	DEGRADED_ISOLATION_NOTICE,
+	type JavaRunnerOptions,
+	type DetectedIsolation,
+} from "./java-runner.ts";

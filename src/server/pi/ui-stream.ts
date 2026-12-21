@@ -2,6 +2,8 @@ import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-c
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
+import type { SupervisorTurnGate } from "../supervisor-gate.ts";
+import type { PolicyViolation } from "../../core/supervisor/policy-gate.ts";
 
 /**
  * THE NATIVE WIRE (Wave D, owner-approved 2026-09-26): one agent turn, streamed
@@ -103,6 +105,10 @@ export interface PiTurnSpec {
 	/** The coalescing window for update fan-out (COMPACTION LAW above).
 	 *  Defaults to 100ms; tests tighten it. */
 	updateFlushMs?: number;
+	/** Provider-uniform Buffer-Then-Release Policy Gate (ADR-002).
+	 *  Streams thinking/toolCall live, buffers learner-facing text until message_end,
+	 *  executes at most 1 auto-revision retry, and falls back to deterministic redaction. */
+	supervisorGate?: SupervisorTurnGate;
 }
 
 /** One view onto a running turn: push() replays/streams an event, done()
@@ -128,13 +134,34 @@ export interface PiTurnHandle {
 }
 
 export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
-	const { agent, onError, onFinish, onSettleError, onSettleFailure, usedToolCallIds, updateFlushMs = 100, requestCycle } = spec;
+	const { agent, onError, onFinish, onSettleError, onSettleFailure, usedToolCallIds, updateFlushMs = 100, requestCycle, supervisorGate } = spec;
 	const uniquifier = usedToolCallIds ? new ToolCallIdUniquifier(usedToolCallIds) : undefined;
 	const questions = pluginQuestionLedgerFor(agent);
+	const gateActive = Boolean(supervisorGate?.enabled);
 
 	let settled = false;
 	let sawAbort = false;
 	let reportedErrorText: string | undefined;
+
+	// Buffer-then-release Policy Gate state (ADR-002):
+	interface PendingRevisionState {
+		rawMessage: AgentMessage;
+		wireMessage: AgentMessage;
+		violations: readonly PolicyViolation[];
+	}
+	const gateState: {
+		revisionAttempts: number;
+		inRevisionPass: boolean;
+		revisionSawAssistantEnd: boolean;
+		pendingRevision: PendingRevisionState | null;
+	} = {
+		revisionAttempts: 0,
+		inRevisionPass: false,
+		revisionSawAssistantEnd: false,
+		pendingRevision: null,
+	};
+	const syntheticRevisionMessages = new Set<AgentMessage>();
+	const rejectedDraftMessages = new Set<AgentMessage>();
 
 	// THE PER-TURN STATE LOG (memory-only — the settle-only disk writes
 	// are unchanged). COMPACTION LAW (owner, 2026-10-09, supersedes the
@@ -231,9 +258,14 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	// suppressing the fresh per-turn re-seed). Our app mints no system
 	// messages of its own (the prompt is composed per turn), so dropping
 	// the role wholesale is exact; revisit if prompt-updates ever land.
+	const stripGateArtifacts = (messages: readonly AgentMessage[]): AgentMessage[] =>
+		messages.filter((m) => !syntheticRevisionMessages.has(m) && !rejectedDraftMessages.has(m));
+
 	const settleWith = () => {
 		try {
-			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system");
+			const settled_ = stripGateArtifacts(agent.state.messages).filter(
+				(m) => (m as { role?: string }).role !== "system",
+			);
 			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
 			onFinish(questions?.settled(settled_, mapped) ?? mapped, sawAbort);
 		} catch (err) {
@@ -247,22 +279,130 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		}
 	};
 
+	const replaceStateMessage = (target: AgentMessage, replacement: AgentMessage) => {
+		const idx = agent.state.messages.lastIndexOf(target);
+		if (idx >= 0) {
+			const next = [...agent.state.messages];
+			next[idx] = replacement;
+			agent.state.messages = next;
+		}
+	};
+
 	const handle = (event: AgentEvent) => {
 		if (settled) return;
 		// THE LACAN FIX: ids uniquify HERE, before any view — the one seam
 		// every consumer downstream shares. No uniquifier → verbatim.
 		const mapped = uniquifier ? uniquifier.event(event) : event;
 		const uniqued = questions ? questions.wire(event, mapped) : mapped;
-		// WIRE DIET: slim the one event pi double-stuffs — our views read
-		// `message`, never `assistantMessageEvent` (same full partial twice).
-		if (uniqued) {
-			const wire: TurnWireEvent = uniqued.type === "message_update"
-				? { type: "message_update", message: uniqued.message } : uniqued;
-			send(wire);
-		}
+
 		if (event.type === "message_end") {
 			const m = event.message as { role?: string; stopReason?: string } | undefined;
 			if (m?.role === "assistant" && m.stopReason === "aborted") sawAbort = true;
+		}
+
+		// Buffer-Then-Release Policy Gate (ADR-002):
+		if (gateActive && supervisorGate && uniqued) {
+			if (uniqued.type === "message_update") {
+				const filtered = supervisorGate.filterUpdateMessage(uniqued.message);
+				// Keep thinking and toolCall streaming live; never emit buffered prose text.
+				if (filtered.hasVisibleBlocks) {
+					send({ type: "message_update", message: filtered.message });
+				}
+				return;
+			}
+			if (uniqued.type === "message_end" && event.type === "message_end") {
+				const rawMsg = event.message;
+				const evaluation = supervisorGate.evaluateMessage(uniqued.message);
+				if (evaluation) {
+					const isToolUseMessage =
+						(rawMsg as { stopReason?: string; content?: Array<{ type?: string }> }).stopReason === "toolUse" ||
+						(Array.isArray((rawMsg as { content?: Array<{ type?: string }> }).content) &&
+							(rawMsg as { content: Array<{ type?: string }> }).content.some((b) => b.type === "toolCall"));
+					if (gateState.inRevisionPass) gateState.revisionSawAssistantEnd = true;
+					if (!evaluation.check.passed) {
+						if (isToolUseMessage) {
+							// Preserve toolCall blocks on SSE so tool execution proceeds cleanly;
+							// deterministically redact accompanying prose in place without holding toolCall.
+							const redactedWire = supervisorGate.redactMessage(uniqued.message, evaluation.check.violations);
+							const redactedRaw = supervisorGate.redactMessage(rawMsg, evaluation.check.violations);
+							replaceStateMessage(rawMsg, redactedRaw);
+							supervisorGate.reportTelemetry({
+								chatId: supervisorGate.chatId,
+								rungCeiling: supervisorGate.rungCeiling,
+								turnIndex: supervisorGate.turnIndex,
+								revisionAttempted: false,
+								fallbackApplied: true,
+								refusalRecovered: false,
+								violations: evaluation.check.violations,
+							});
+							send({ ...uniqued, message: redactedWire });
+							return;
+						}
+						if (gateState.revisionAttempts === 0 && !sawAbort) {
+							// Violation #1: hold violating draft; run 1 auto-revision after cycle completes.
+							rejectedDraftMessages.add(rawMsg);
+							gateState.pendingRevision = {
+								rawMessage: rawMsg,
+								wireMessage: uniqued.message,
+								violations: evaluation.check.violations,
+							};
+							return;
+						}
+						// Violation #2: apply deterministic fallback redaction/truncation + telemetry.
+						const redactedWire = supervisorGate.redactMessage(uniqued.message, evaluation.check.violations);
+						const redactedRaw = supervisorGate.redactMessage(rawMsg, evaluation.check.violations);
+						replaceStateMessage(rawMsg, redactedRaw);
+						supervisorGate.reportTelemetry({
+							chatId: supervisorGate.chatId,
+							rungCeiling: supervisorGate.rungCeiling,
+							turnIndex: supervisorGate.turnIndex,
+							revisionAttempted: gateState.revisionAttempts > 0,
+							fallbackApplied: true,
+							refusalRecovered: false,
+							violations: evaluation.check.violations,
+						});
+						send({ ...uniqued, message: redactedWire });
+						return;
+					}
+					// A subsequent passing assistant message supersedes any earlier pending revision.
+					if (!gateState.inRevisionPass && gateState.pendingRevision !== null) {
+						gateState.pendingRevision = null;
+					}
+					if (gateState.inRevisionPass) {
+						supervisorGate.reportTelemetry({
+							chatId: supervisorGate.chatId,
+							rungCeiling: supervisorGate.rungCeiling,
+							turnIndex: supervisorGate.turnIndex,
+							revisionAttempted: true,
+							fallbackApplied: false,
+							refusalRecovered: false,
+							violations: [],
+						});
+					}
+				} else if (gateState.inRevisionPass && (rawMsg as { role?: string })?.role === "assistant") {
+					// Revision attempt returned error/aborted/empty prose -> hold so loop triggers fallback.
+					rejectedDraftMessages.add(rawMsg);
+					return;
+				}
+			}
+			if (
+				uniqued.type === "agent_end" &&
+				(gateState.pendingRevision !== null || (gateState.inRevisionPass && !gateState.revisionSawAssistantEnd))
+			) {
+				// Defer terminal settlement until revision retry or refusal fallback finishes.
+				return;
+			}
+		}
+
+		// WIRE DIET: slim the one event pi double-stuffs — our views read
+		// `message`, never `assistantMessageEvent` (same full partial twice).
+		if (uniqued) {
+			let wire: TurnWireEvent = uniqued.type === "message_update"
+				? { type: "message_update", message: uniqued.message } : uniqued;
+			if (gateActive && wire.type === "agent_end" && Array.isArray(wire.messages)) {
+				wire = { ...wire, messages: stripGateArtifacts(wire.messages) };
+			}
+			send(wire);
 		}
 		if (event.type === "agent_end") {
 			// Persist/report before the terminal closes every view to new frames.
@@ -280,6 +420,58 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			do {
 				spec.beforeCycle?.();
 				await agent.continue();
+				// Principle-4 single auto-revision + refusal fallback (ADR-002):
+				if (gateActive && supervisorGate && gateState.pendingRevision && !sawAbort) {
+					const rev = gateState.pendingRevision;
+					gateState.pendingRevision = null;
+					gateState.revisionAttempts += 1;
+					gateState.inRevisionPass = true;
+					gateState.revisionSawAssistantEnd = false;
+					const promptMsg = {
+						role: "user",
+						content: [{ type: "text", text: supervisorGate.revisionPrompt(rev.violations) }],
+						timestamp: Date.now(),
+					} as AgentMessage;
+					syntheticRevisionMessages.add(promptMsg);
+					agent.state.messages = [...agent.state.messages, promptMsg];
+
+					let revisionFailed = false;
+					try {
+						await agent.continue();
+					} catch {
+						revisionFailed = true;
+					}
+					gateState.inRevisionPass = false;
+
+					if (revisionFailed || !gateState.revisionSawAssistantEnd) {
+						// Provider refused revision #1 (e.g., Claude Code Issue #474) or returned empty/error:
+						// deterministically redact the original draft and settle cleanly without hanging.
+						rejectedDraftMessages.delete(rev.rawMessage);
+						const redactedRaw = supervisorGate.redactMessage(rev.rawMessage, rev.violations);
+						const redactedWire = supervisorGate.redactMessage(rev.wireMessage, rev.violations);
+						replaceStateMessage(rev.rawMessage, redactedRaw);
+						supervisorGate.reportTelemetry({
+							chatId: supervisorGate.chatId,
+							rungCeiling: supervisorGate.rungCeiling,
+							turnIndex: supervisorGate.turnIndex,
+							revisionAttempted: true,
+							fallbackApplied: true,
+							refusalRecovered: true,
+							violations: rev.violations,
+						});
+						send({ type: "message_end", message: redactedWire } as TurnWireEvent);
+						if (!settled) {
+							send({ type: "agent_end", messages: stripGateArtifacts(agent.state.messages) } as TurnWireEvent);
+							settleWith();
+							closeAll();
+						}
+						break;
+					} else if (!settled && !requestCycle) {
+						send({ type: "agent_end", messages: stripGateArtifacts(agent.state.messages) } as TurnWireEvent);
+						settleWith();
+						closeAll();
+					}
+				}
 				if (!requestCycle) break;
 				const denied = requestCycle.deniedBeforeDispatch;
 				const locallyRejected = requestCycle.locallyRejected;

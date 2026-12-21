@@ -7,6 +7,7 @@ import type { TSchema } from "typebox";
 import type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
 import type { ModelCatalogResponse } from "./contracts/models.ts";
 import type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
+import type { FsrsRating, FsrsSchedule, MasteryGraphStatus, MasteryRecord, MasterySettings } from "./fsrs6.ts";
 export type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
 export type { ModelCatalogResponse } from "./contracts/models.ts";
 export type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
@@ -74,6 +75,23 @@ export interface PluginGraphFileData {
 	"render-settings.json": unknown;
 	"format.json": unknown;
 }
+/** Narrow single-writer mastery bridge exposed to trusted local plugins (ADR-001). */
+export interface PluginMasteryBridge {
+	migrateLegacyFile(filePath: string): { imported: number; skipped: number; migratedIds: string[] };
+	getRecord(conceptId: string): MasteryRecord | null;
+	getSettings?(): MasterySettings;
+	isDetached(conceptId: string): boolean;
+	recordReview(input: {
+		conceptId: string;
+		rating: FsrsRating;
+		requestId: string;
+		label?: string;
+		statement?: string;
+		graphStatus?: MasteryGraphStatus;
+		nowMs?: number;
+	}): { applied: boolean; deduplicated: boolean; schedule: FsrsSchedule; graphStatus: MasteryGraphStatus };
+}
+
 /** Fresh read-only access to saved native learning records. Multiple reads are not
  * a cross-file transaction; keep plugin-derived data in plugin-owned storage. */
 export interface PluginLearningData {
@@ -90,6 +108,8 @@ export interface PluginLearningData {
 	/** Read graph ledger/metadata JSON using the host's current file interpretation.
 	 * Host validation/version guards apply; unknown file names throw. */
 	readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData[K];
+	/** Optional single-writer Mastery Service bridge (ADR-001). */
+	mastery?: PluginMasteryBridge;
 }
 /** Host owns credentials and transport; plugins configure generation only. */
 export type PluginInferenceOptions = Pick<SimpleStreamOptions,

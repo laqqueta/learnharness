@@ -1,8 +1,9 @@
-import type { PluginGraphFileData, PluginLearningData } from "../core/plugins.ts";
+import type { PluginGraphFileData, PluginLearningData, PluginMasteryBridge } from "../core/plugins.ts";
 import type { ChatRecord, SideChatThread } from "../core/contracts/chat.ts";
 import type { ChatStore, GraphStore } from "../core/ports.ts";
 import { graphSnapshot } from "../core/graph.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
+import { masteryService } from "./mastery-service.ts";
 
 export interface PluginLearningDeps {
 	directory: string;
@@ -12,6 +13,7 @@ export interface PluginLearningDeps {
 	isCompacting(id: string): boolean;
 	projectSideThreads?(record: ChatRecord): SideChatThread[];
 	readMetadata(name: "render-settings.json" | "format.json"): unknown;
+	mastery?: PluginMasteryBridge;
 }
 
 /** A deliberately thin, read-only facade. Every read is fresh; this is not a
@@ -43,5 +45,6 @@ export function createPluginLearningData(deps: PluginLearningDeps): PluginLearni
 			if (!Object.hasOwn(readers, name)) throw new Error("Unknown learning-data file");
 			return readers[name]();
 		},
+		mastery: deps.mastery ?? masteryService.createFlashcardsBridge(),
 	};
 }

@@ -41,6 +41,10 @@ export interface ServerEvents {
 	"plugins-changed": { communityEnabled?: boolean };
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
+	/** Single-writer Mastery Ledger changed (review, detach, migration, or settings update). */
+	"mastery-changed": Record<string, never>;
+	/** Server-anchored Mission Clock / Synthesis Gate state changed for this chat. */
+	"mission-changed": { chatId: string };
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -61,6 +65,8 @@ export const SERVER_EVENT_TYPES = [
 	"side-chats-changed",
 	"plugins-changed",
 	"plugin-message",
+	"mastery-changed",
+	"mission-changed",
 ] as const satisfies readonly ServerEventType[];
 
 /** One notification: distribute over the vocabulary so narrowing `type`

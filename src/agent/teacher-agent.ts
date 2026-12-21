@@ -83,8 +83,13 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 
 /** Compose source/override segments in discovery order. Tool-gated doctrine
  * follows actual registration, including any override at that segment key. */
-export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, hasSessionMemory = false): string {
-	const segments = effectivePromptSegments(kind, switches ?? {});
+export function composeInstructions(
+	kind: AgentKind,
+	switches?: Record<string, boolean>,
+	hasSessionMemory = false,
+	adhdMode = false,
+): string {
+	const segments = effectivePromptSegments(kind, switches ?? {}, adhdMode ? { adhdMode: true } : undefined);
 	return segments
 		.filter(segment => hasSessionMemory || segment.path !== SAVED_SESSION_EVIDENCE_SEGMENT)
 		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
@@ -158,6 +163,10 @@ export interface AgentBuildOptions {
 	 *  <chatId>.jsonl via providerEventObserver — the GLM-truncation /
 	 *  DeepSeek-id incident layer. Absent or env-off → no observer. */
 	chatId?: string;
+	/** Optional Supervisor rung ceiling directive injected into systemPrompt (T3, ADR-002). */
+	supervisorDirective?: string;
+	/** Opt-in ADHD additive prompt profile (T10; default false leaves prompts unchanged). */
+	adhdMode?: boolean;
 }
 
 /**
@@ -334,8 +343,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			: []),
 		...(memory ? [createQuerySessionsTool(memory.query), createGrepSessionsTool(memory.grep)] : []),
 	];
-	const composedPrompt = opts.promptSwitches || memory
-		? composeInstructions(kind, opts.promptSwitches, !!memory)
+	const composedPrompt = opts.promptSwitches || memory || opts.adhdMode
+		? composeInstructions(kind, opts.promptSwitches, !!memory, !!opts.adhdMode)
 		: composedInstructions[kind]!;
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
@@ -346,9 +355,12 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const problemTools = kind === "practice" && practice && opts.chatId
 		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
-	const systemPrompt = contributions?.instructions.length
+	const basePrompt = contributions?.instructions.length
 		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
 		: builtinPrompt;
+	const systemPrompt = opts.supervisorDirective
+		? `${basePrompt}\n\n---\n\n${opts.supervisorDirective}`
+		: basePrompt;
 	// Debug recorder (owner, 2026-10-04): raw provider events when
 	// LH_PROVIDER_EVENTS=1 and the caller handed a chatId; undefined is
 	// the normal no-observer path (tests, env-off).

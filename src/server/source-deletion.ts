@@ -1,11 +1,11 @@
-import { deleteSourcesTraces, type ChatDeleteMode } from "../core/graph-deletion.ts";
+import { type ChatDeleteMode } from "../core/graph-deletion.ts";
 import { folderIsEmpty, type SourceDirectory } from "../core/source-organization.ts";
 import { folderDeletionScope, type FolderDeletionScope } from "../core/session-folders.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { sourceDirectory } from "./source-organization.ts";
 import { deleteIdleChatRecord, runningWorkBlocker, settleChatsForDeletion } from "./chats.ts";
-import { graphRevision } from "./graph.ts";
+import { deleteSourcesTracesWithMastery, graphRevision } from "./graph.ts";
 
 export class SourceDeletionError extends Error {
 	constructor(message: string, public status = 400, public code = "invalid_source_deletion") { super(message); }
@@ -38,7 +38,7 @@ export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: 
 	}
 	// Clear the whole selected batch in one graph rewrite. Kept chats lose
 	// coverage/checkpoints too, so their unchanged messages can be re-extracted.
-	deleteSourcesTraces(stores.graphStore, new Set(targets.map((s) => s.id)), "delete-nodes");
+	deleteSourcesTracesWithMastery(new Set(targets.map((s) => s.id)), "delete-nodes");
 	stores.graphStore.deleteSources(new Set(targets.filter((s) => s.kind === "notes").map((s) => s.id)));
 	const removed = new Set(request.sourceIds.filter((id) => !directory.sources.some((s) => s.id === id)));
 	for (const entry of targets) {
@@ -138,7 +138,7 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 		if (running.has(id)) throw blockedIn(title, "extraction_winding_down", "");
 	}
 	const chatIds = new Set(targets.chatIds);
-	deleteSourcesTraces(stores.graphStore, chatIds, mode);
+	deleteSourcesTracesWithMastery(chatIds, mode);
 	for (const id of chatIds) {
 		const outcome = deleteIdleChatRecord(id);
 		if (!outcome.ok) throw new SourceDeletionError(outcome.error, outcome.status, outcome.code);

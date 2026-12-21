@@ -39,23 +39,27 @@ function desiredWidth(element: HTMLElement, state: RightPanelState | undefined) 
 
 /** Full-height companion, sibling of the entire main column. Native and plugin
  * mounts share geometry; hidden/inactive entries retain actual mounted DOM. */
-export function RightPanelRegion({ regionRef: region, native, nativeThread, nativeRestored, nativeTarget, onNativeClose, onNativeFloat }: {
+export function RightPanelRegion({ regionRef: region, native, nativeThread, nativeRestored, nativeTarget, onNativeClose, onNativeFloat, parkingLot, onParkingLotClose }: {
 	regionRef: RefObject<HTMLElement | null>; native?: ReactNode;
 	nativeThread?: { threadId: string; segmentId: string }; nativeRestored?: boolean; nativeTarget?: PluginSurfaceTarget;
 	onNativeClose?: () => void; onNativeFloat?: () => void;
+	parkingLot?: ReactNode; onParkingLotClose?: () => void;
 }) {
 	const interaction = useInteractionLayers();
 	const { requestedOpen: sidebarRequested } = useSidebar();
 	const id = useId();
 	const nativeRoot = useRef<HTMLDivElement>(null);
+	const parkingLotRoot = useRef<HTMLDivElement>(null);
 	const overlayProbe = useRef<HTMLDivElement>(null);
 	const nativeClose = useRef(onNativeClose); nativeClose.current = onNativeClose;
+	const parkingLotClose = useRef(onParkingLotClose); parkingLotClose.current = onParkingLotClose;
 	const nativeLayout = useRef({ nativeThread, nativeRestored }); nativeLayout.current = { nativeThread, nativeRestored };
 	const attachedNative = useRef<string | undefined>(undefined);
 	const [state, setState] = useState<RightPanelState>();
 	const [geometry, setGeometry] = useState({ width: 352, total: 0, chromeMinimum: 0 });
 	const snapshot = useSyncExternalStore(state?.subscribe ?? subscribeEmpty, state?.getSnapshot ?? empty, empty);
 	const hasNative = native !== undefined && native !== null && native !== false;
+	const hasParkingLot = parkingLot !== undefined && parkingLot !== null && parkingLot !== false;
 	useLayoutEffect(() => {
 		if (!region.current) return;
 		setState(rightPanelState(region.current, interaction));
@@ -111,6 +115,21 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 			state.remove(NATIVE_SIDE_PANEL, findCurrentSurfaceBoundary(root.ownerDocument)?.rightPanel === state);
 		};
 	}, [state, hasNative, nativeTarget]);
+	useLayoutEffect(() => {
+		if (!state || !hasParkingLot || !parkingLotRoot.current) return;
+		const root = parkingLotRoot.current;
+		const active = root.ownerDocument.activeElement;
+		state.add({
+			id: "native-parking-lot",
+			title: "Parking lot",
+			root,
+			opener: active instanceof HTMLElement ? active : null,
+			close: () => parkingLotClose.current?.(),
+		});
+		return () => {
+			state.remove("native-parking-lot", findCurrentSurfaceBoundary(root.ownerDocument)?.rightPanel === state);
+		};
+	}, [state, hasParkingLot]);
 	// Switching a pinned conversation updates the exact identity data without
 	// replacing its tab or changing the remembered tab order.
 	useLayoutEffect(() => {
@@ -154,6 +173,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 				{active?.unpin && <FloatingPinButton unpin preserveFocus className="shrink-0" data-right-panel-unpin="" label={active.unpinLabel ?? `Unpin ${active.title}`} title={active.unpinLabel ?? "Unpin"} onClick={active.unpin} />}
 			</TopBar></div>}
 			{hasNative && <div ref={nativeRoot} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" data-right-panel-entry=""><NativePanelChrome.Provider value>{native}</NativePanelChrome.Provider></div>}
+			{hasParkingLot && <div ref={parkingLotRoot} tabIndex={-1} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none" data-right-panel-entry="">{parkingLot}</div>}
 			<div data-right-panel-mounts="" style={{ display: "contents" }} />
 		</div>
 		{/* Last in DOM: the resize hitbox carves out even the native drag band. */}
