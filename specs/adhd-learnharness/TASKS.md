@@ -1,6 +1,6 @@
 # TASKS — Vertical Implementation Slices (`[VERIFIED]`)
 
-> **Status:** `[VERIFIED]` — Slices `T1`–`T11` implemented & merged on `adhd-learning` (`3bdf3e1c` -> `565888d5` -> `fc0cdcb9`), P2 #7 flashcards settings parity resolved, `T12` + `doc-deltas.md` Delta 3 applied in root checkout (`0 P0, 0 P1, 5 [DEFERRED-P2]`).
+> **Status:** `[VERIFIED]` — Slices `T1`–`T11` implemented & merged on `adhd-learning` (`3bdf3e1c` -> `565888d5` -> `fc0cdcb9`), P2 #7 flashcards settings parity resolved (`8b2338f2`), `T12` + `doc-deltas.md` Delta 3 applied (`01ef474e`), and all 5 remaining P2 items closed & verified in `delulu/p2-closure` (`0 P0, 0 P1, 0 P2`).
 > **Non-Weakening Rule:** Zero edits to existing regression tests (`0` test files weakened or skipped). All new pure-core files pass [eslint.config.mjs](../../eslint.config.mjs) import zones.
 
 ---
@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `T1` | M1 | `REQ-001`, `REQ-002` | `[VERIFIED]` | Pure `H0–H7` Hint-Rung FSM, slip-vs-gap, burst fast-forward, worked-example escape valve (`src/core/supervisor/fsm.ts`) |
 | `T2` | M1 | `REQ-003`, `REQ-004` | `[VERIFIED]` | Pure Post-Output Policy Gate (`<=125w`, 1-question, split layout, anti-sycophancy, code/token leak scan — `src/core/supervisor/policy-gate.ts`) |
-| `T3` | M1 | `REQ-005`, `REQ-023` | `[VERIFIED]` | Compaction-proof `data/supervisor/` store + Buffer-Then-Release Gate across Pi, Claude Code, ChatGPT, Antigravity ACP (`src/server/supervisor-gate.ts`, `src/server/pi/ui-stream.ts:304-469`) |
+| `T3` | M1 | `REQ-005`, `REQ-023` | `[VERIFIED]` | Compaction-proof `data/supervisor/` store + Buffer-Then-Release Gate across Pi, Claude Code, ChatGPT, Antigravity ACP including `message_start` filtering & deferred slot framing (`src/server/supervisor-gate.ts`, `src/server/pi/ui-stream.ts`) |
 | `T4` | M2 | `REQ-006` | `[VERIFIED]` | Pure core FSRS-6 engine (`src/core/fsrs6.ts`, 0 diff to 8 decimals) + atomic single-writer Mastery Store (`src/store/mastery.ts`) |
 | `T5` | M2 | `REQ-007`, `REQ-008` | `[VERIFIED]` | Single-writer reconciliation across Teach, Practice, KG deletion (`src/server/graph.ts`, `chats.ts`, `source-deletion.ts`), and Flashcards bridge (`src/server/plugins.ts:49`, `plugins/flashcards/src/backend.cjs:101-116,147-170,520-602`) |
 | `T6` | M2 | `REQ-009`, `REQ-010`, `REQ-011` | `[VERIFIED]` | `85%–88%` retention guardrail, daily caps, missed-week 150-card catch-up, 5-min floor (`src/core/mastery.ts`, `app/api/mastery/`) |
@@ -19,8 +19,8 @@
 | `T8` | M3 | `REQ-013`, `REQ-014` | `[VERIFIED]` | Screen-Off 3-Min Synthesis Gate (transcript veil, `409` send block, Parakeet STT + text fallback, KG diff -> `masteryService.recordReview` at `app/api/missions/[chatId]/route.ts:233`) |
 | `T9` | M4 | `REQ-015`, `REQ-016` | `[VERIFIED]` | Decoupled Tangent Parking Lot right-panel tab + idempotent 1-click promote (`src/core/parking-lot.ts`, `src/store/parking-lot.ts`, `components/adhd/parking-lot-panel.tsx`, `components/right-panel.tsx`) |
 | `T10` | M4 | `REQ-017`, `REQ-018`, `REQ-019` | `[VERIFIED]` | ADHD cue-token renderer, earned-proof checkpoints, autonomy confirmation bar + opt-in `src/agent/prompts/adhd/` (`src/agent/prompt-segments.ts:104-130`, `components/adhd/cue-presenter.tsx`) |
-| `T11` | M5 | `REQ-020`, `REQ-021`, `REQ-022` | `[VERIFIED]` | Allowlisted/isolated `javac`/`javap -c -p`/`java` runner (`BWRAP_MINIMAL_RO_BINDS`, scrubbed env, `-Xmx256m`, `<=15s`, `src/server/java-runner.ts`) + Anti-Crutch traceback gate (`src/core/anti-crutch.ts`) |
-| `T12` | Meta | `REQ-024` | `[VERIFIED]` | Root `.gitignore` (`.agents/`, `__report/`, `HANDOFF.md`), `AGENTS.md` architecture pointer synced, `docs/plugin-api/` regenerated (`fc0cdcb9`), and `docs/architecture.md` Delta 3 synced |
+| `T11` | M5 | `REQ-020`, `REQ-021`, `REQ-022` | `[VERIFIED]` | Allowlisted/isolated `javac -proc:none`/`javap -c -p`/`java` runner (`BWRAP_MINIMAL_RO_BINDS`, scrubbed env, `-Xmx256m`, strict `<=15s` remaining budget, default-only isolation cache — `src/server/java-runner.ts`) + lexical Java harness scanner & Anti-Crutch text/steer gate (`src/core/anti-crutch.ts`, `src/server/adhd-pre-dispatch.ts`, `app/api/chats/[id]/steer/route.ts`) |
+| `T12` | Meta | `REQ-024` | `[VERIFIED]` | Root `.gitignore` (`.agents/`, `__report/`, `HANDOFF.md`), `AGENTS.md` `HANDOFF.md`-first directive & architecture pointer synced, `docs/plugin-api/` regenerated, and `docs/architecture.md` / plugin docs synced |
 
 ---
 

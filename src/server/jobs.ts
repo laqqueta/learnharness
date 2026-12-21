@@ -77,6 +77,7 @@ import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { turnRequiresForeground } from "./turn-runs.ts";
+import { AdhdPreDispatchError, evaluateAdhdPreDispatchTexts } from "./adhd-pre-dispatch.ts";
 import type { Agent } from "@earendil-works/pi-agent-core";
 
 /** Fires one server-side teacher turn: (chatId, input) → HTTP-ish status.
@@ -329,14 +330,27 @@ export interface UserSteerEntry {
 	handedTo?: Agent;
 }
 
+export function pendingUserSteerMessages(chatId: string): LhMessage[] {
+	return (state().userSteers.get(chatId) ?? []).map((entry) => entry.message);
+}
+
 /** Async composer admission keeps the live agent private. Future chat settings
  * are deliberately irrelevant: this steer belongs to the captured live run.
  * Settling keeps the existing send fallback; replacements must never retarget. */
 export async function prepareAndSteerChat(chatId: string, input: UserSteerInput): Promise<"accepted" | "settled" | "stale"> {
+	const session = stores.chatStore.getChat(chatId);
+	if (session) {
+		const initialBlock = evaluateAdhdPreDispatchTexts({
+			chatId,
+			record: session,
+			incomingTexts: [input.text],
+			extraPriorMessages: pendingUserSteerMessages(chatId),
+		});
+		if (initialBlock) throw new AdhdPreDispatchError(initialBlock);
+	}
 	const agent = state().liveAgents.get(chatId);
 	if (!agent) return "settled";
 	const model = agent.state.model;
-	const session = stores.chatStore.getChat(chatId);
 	if (!model || !session) return "stale";
 	const policy = submissionImagePolicyKey({ model });
 	const { text, id } = input;
@@ -346,7 +360,15 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
 	const current = state().liveAgents.get(chatId);
 	if (!current) return "settled";
 	if (current !== agent || current.state.model !== model || submissionImagePolicyKey({ model }) !== policy) return "stale";
-	// No await may separate the identity/policy check from this registry handoff.
+	// Re-check ADHD pre-dispatch gates after any async image preparation,
+	// with no await separating the check from the synchronous registry handoff.
+	const finalBlock = evaluateAdhdPreDispatchTexts({
+		chatId,
+		record: currentSession,
+		incomingTexts: [text],
+		extraPriorMessages: pendingUserSteerMessages(chatId),
+	});
+	if (finalBlock) throw new AdhdPreDispatchError(finalBlock);
 	return steerLiveChat(chatId, newUserSteer(text, id, images)) ? "accepted" : "settled";
 }
 

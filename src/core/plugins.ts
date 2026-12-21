@@ -92,8 +92,10 @@ export interface PluginMasteryBridge {
 	}): { applied: boolean; deduplicated: boolean; schedule: FsrsSchedule; graphStatus: MasteryGraphStatus };
 }
 
-/** Fresh read-only access to saved native learning records. Multiple reads are not
- * a cross-file transaction; keep plugin-derived data in plugin-owned storage. */
+/** Fresh read-only access to saved native learning records, plus an optional
+ * writable single-writer mastery bridge (`mastery`) when injected by the host
+ * for trusted local plugins. Multiple reads are not a cross-file transaction;
+ * keep plugin-derived data in plugin-owned storage. */
 export interface PluginLearningData {
 	/** Learning-data root, not a credential directory or permission to write core files. */
 	readonly directory: string;
@@ -108,7 +110,8 @@ export interface PluginLearningData {
 	/** Read graph ledger/metadata JSON using the host's current file interpretation.
 	 * Host validation/version guards apply; unknown file names throw. */
 	readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData[K];
-	/** Optional single-writer Mastery Service bridge (ADR-001). */
+	/** Optional writable single-writer Mastery Service bridge (ADR-001), injected
+	 * by the host runtime for trusted local plugins. */
 	mastery?: PluginMasteryBridge;
 }
 /** Host owns credentials and transport; plugins configure generation only. */

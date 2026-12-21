@@ -1,6 +1,6 @@
 # SPEC — ADHD-Optimized LearnHarness (`[VERIFIED]`)
 
-> **Status:** `[VERIFIED]` — Implemented and verified on branch `adhd-learning` (base `0f4252e2`, feature `3bdf3e1c`, local `--no-ff` merge `565888d5`, P1-fix `fc0cdcb9`, plus P2 #7 flashcards settings parity fix; `T1`–`T12` verified, `0 P0 / 0 P1 / 5 [DEFERRED-P2]`).
+> **Status:** `[VERIFIED]` — Implemented and verified on branch `adhd-learning` (base `0f4252e2`, feature `3bdf3e1c`, local `--no-ff` merge `565888d5`, P1-fix `fc0cdcb9`, P2 #7 `8b2338f2`, docs/metadata `01ef474e`, and P2 closure `delulu/p2-closure`; `T1`–`T12` + all 6/6 P2 items verified, `0 P0 / 0 P1 / 0 P2`).
 > **Intake Mode:** `BROWNFIELD/AUDIT` on branch `adhd-learning` (LearnHarness `0.9.3`, Next.js `^16.4.6`, React `^19.2.8`, Electron `^44.9.3`, Node/TypeScript `^5.6.0`, OpenJDK `25.0.2`).
 > **Audience of One:** Personal learning platform for **Core Java / JVM internals**, **DSA**, and **backend systems engineering**.
 
@@ -301,7 +301,7 @@ export interface JavaVerificationResult {
 }
 ```
 
-> **Verified Implementation Note (`fc0cdcb9`):** `bwrap_net_fs` mounts only minimal allowlisted system/JDK RO binds (`BWRAP_MINIMAL_RO_BINDS`, explicitly excluding `/`, `$HOME`, `process.cwd()`, and ancestors — `src/server/java-runner.ts:151-214`). `unshare_net` isolates network namespaces without FS bind restriction; `process_hardened_only` emits mandatory `DEGRADED_ISOLATION_NOTICE` (`src/server/java-runner.ts:34-35,261`).
+> **Verified Implementation Note (`delulu/p2-closure`):** `bwrap_net_fs` mounts only minimal allowlisted system/JDK RO binds (`BWRAP_MINIMAL_RO_BINDS`, explicitly excluding `/`, `$HOME`, `process.cwd()`, and ancestors — `src/server/java-runner.ts:151-214`). `unshare_net` isolates network namespaces without FS bind restriction; `process_hardened_only` emits mandatory `DEGRADED_ISOLATION_NOTICE`. Compilation runs `javac -proc:none`, Step 2 uses the strict remaining `timeoutMs` budget (returning `status: "timeout"` immediately when exhausted rather than applying a `250ms` floor), default host isolation probes are memoized (bypassed when custom `options` or `probeEnv` are passed), and `src/core/anti-crutch.ts` runs JLS §3.3 `\uXXXX` Unicode escape pre-decoding plus lexical comment/string/text-block scanning to reject any colliding `class`/`interface`/`enum`/`record`/`@interface` declaration with `400`.
 
 ---
 

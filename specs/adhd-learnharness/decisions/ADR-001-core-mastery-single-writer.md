@@ -1,6 +1,6 @@
 # ADR-001: Core Single-Writer Mastery Service & FSRS-6 Extraction
 
-- **Status:** `[VERIFIED]` (Implemented & verified on `adhd-learning`, including P2 #7 `dayStartHour`/`retention` read parity via `effectiveSettings(s)` in `plugins/flashcards/src/backend.cjs:108-116,147-170,520-602`)
+- **Status:** `[VERIFIED]` (Implemented & verified on `adhd-learning`, including P2 #7 `dayStartHour`/`retention` read parity via `effectiveSettings(s)` in `plugins/flashcards/src/backend.cjs:108-116,147-170,520-602` and P2 #1 JSDoc + `docs/plugin-api/plugins.md` parity for optional writable `ctx.learning.mastery`)
 - **Context & Constraints:**
   - `src/core/contracts/graph.ts:8-10` and `src/server/chat-handler.ts:1032-1041` keep the Knowledge Graph exposure-only and block Practice sessions (`record.kind !== "practice"`).
   - `plugins/flashcards/src/scheduler.cjs:3-217` already implements FSRS-6 (`ts-fsrs 5.2.3` + `5.3.1` PR #315, 18/18 tests passing, MIT `FSRS-LICENSE.txt`), while `plugins/flashcards/src/store.cjs:51` stores an isolated `flashcards.json` (`retention: 0.9`, no daily review cap).

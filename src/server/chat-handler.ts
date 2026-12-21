@@ -66,10 +66,13 @@ import {
 	transitionSupervisorState,
 	type SupervisorState,
 } from "../core/supervisor/fsm.ts";
-import { evaluateAntiCrutchGate } from "../core/anti-crutch.ts";
-import { isChatSendBlockedByMission } from "../core/mission.ts";
+import {
+	evaluateAdhdPreDispatchTexts,
+	extractUserMessageText,
+	isLearnerSteerMessage,
+	isServerOriginWakeSteer,
+} from "./adhd-pre-dispatch.ts";
 import { supervisorStore } from "../store/supervisor.ts";
-import { missionStore } from "../store/mission.ts";
 import { createSupervisorGate, hashCommitment } from "./supervisor-gate.ts";
 import { masteryService } from "./mastery-service.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
@@ -324,52 +327,31 @@ export async function handleChatInput(
 	if (preliminaryPoseError) return Response.json({ error: preliminaryPoseError }, { status: 409 });
 
 	// ADHD opt-in pre-dispatch gates (T8 synthesis veil + T11 Anti-Crutch Guard).
-	// Runs strictly BEFORE LLM dispatch and leaves adhdMode === false completely untouched.
+	// Runs strictly BEFORE LLM dispatch for learner-authored inputs (`text` and any
+	// learner `role === "user"` steer entries), explicitly exempting server-originated
+	// wake steers (`subagent-steer`, `subagent-abort`, `probe-handoff`) and leaving
+	// `adhdMode === false` completely untouched.
 	if (input.type === "text") {
-		const preDispatchAdhdMode = record.settings?.adhdMode ?? effectiveSettings().agent.adhdMode ?? false;
-		if (preDispatchAdhdMode) {
-			const activeMission = missionStore.read(chatId);
-			if (isChatSendBlockedByMission(activeMission, Date.now())) {
-				return Response.json(
-					{
-						code: "synthesis_locked",
-						error: "Mission timer reached 0. Submit or explicitly defer the 3-minute recall gate before sending new messages.",
-					},
-					{ status: 409 },
-				);
-			}
-			const priorUserTexts = record.messages
-				.filter((m) => m.role === "user")
-				.map((m) => {
-					if (typeof m.content === "string") return m.content;
-					if (Array.isArray(m.content)) {
-						return m.content
-							.filter(
-								(part): part is { type: "text"; text: string } =>
-									typeof part === "object" &&
-									part !== null &&
-									part.type === "text" &&
-									typeof part.text === "string",
-							)
-							.map((part) => part.text)
-							.join("\n");
-					}
-					return "";
-				})
-				.filter((t) => t.trim().length > 0);
-			const antiCrutch = evaluateAntiCrutchGate({
-				currentText: input.text,
-				priorUserTexts,
+		const preDispatchBlock = evaluateAdhdPreDispatchTexts({
+			chatId,
+			record,
+			incomingTexts: [input.text],
+		});
+		if (preDispatchBlock) {
+			return Response.json(preDispatchBlock.body, { status: preDispatchBlock.status });
+		}
+	} else if (input.type === "steers") {
+		const learnerSteers = input.steers.filter(
+			(m) => !isServerOriginWakeSteer(m) && isLearnerSteerMessage(m),
+		);
+		if (learnerSteers.length > 0) {
+			const preDispatchBlock = evaluateAdhdPreDispatchTexts({
+				chatId,
+				record,
+				incomingTexts: learnerSteers.map(extractUserMessageText),
 			});
-			if (antiCrutch.blocked) {
-				return Response.json(
-					{
-						code: "anti_crutch_hypothesis_required",
-						error: antiCrutch.prompt,
-						consecutiveDumps: antiCrutch.consecutiveDumps,
-					},
-					{ status: 422 },
-				);
+			if (preDispatchBlock) {
+				return Response.json(preDispatchBlock.body, { status: preDispatchBlock.status });
 			}
 		}
 	}

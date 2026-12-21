@@ -46,6 +46,7 @@ function runtime(): Runtime {
 	const learning = createPluginLearningData({
 		directory: PATHS.data, chatStore: stores.chatStore, graphStore: stores.graphStore,
 		isBusy: isTurnRunning, isCompacting: compactionInFlight, projectSideThreads: sideChats.projectThreads,
+		// Host runtime injects the writable single-writer mastery bridge for trusted local plugins (ADR-001).
 		mastery: masteryService.createFlashcardsBridge(),
 		readMetadata(name) {
 			assertGraphFormat();

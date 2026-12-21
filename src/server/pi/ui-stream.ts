@@ -190,11 +190,21 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		return null;
 	};
 
+	let heldAssistantStart = false;
+	let openAssistantStart = false;
+
 	// Send = compact the log + fan out to every live view. A view's own
 	// enqueue failure (a cancelled reader) is swallowed by the view — the
 	// turn must still settle; onFinish persists regardless of who watches.
 	const send = (event: TurnWireEvent) => {
 		if (settled) return;
+		if (
+			event.type === "message_end" &&
+			(event.message as { role?: string } | undefined)?.role === "assistant"
+		) {
+			heldAssistantStart = false;
+			openAssistantStart = false;
+		}
 		const key = coalesceKey(event);
 		if (key !== null) {
 			// Retention: replace-in-place the run's latest snapshot.
@@ -302,10 +312,36 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 
 		// Buffer-Then-Release Policy Gate (ADR-002):
 		if (gateActive && supervisorGate && uniqued) {
+			if (uniqued.type === "message_start") {
+				const isAssistant = (uniqued.message as { role?: string } | undefined)?.role === "assistant";
+				const filtered = supervisorGate.filterUpdateMessage(uniqued.message);
+				// Never leak unbuffered assistant prose in message_start; forward only visible blocks.
+				if (filtered.hasVisibleBlocks) {
+					heldAssistantStart = false;
+					if (!isAssistant || !openAssistantStart) {
+						if (isAssistant) openAssistantStart = true;
+						send({ ...uniqued, message: filtered.message });
+					} else {
+						send({ type: "message_update", message: filtered.message });
+					}
+				} else if (isAssistant) {
+					heldAssistantStart = true;
+				}
+				return;
+			}
 			if (uniqued.type === "message_update") {
 				const filtered = supervisorGate.filterUpdateMessage(uniqued.message);
 				// Keep thinking and toolCall streaming live; never emit buffered prose text.
 				if (filtered.hasVisibleBlocks) {
+					if (
+						heldAssistantStart &&
+						!openAssistantStart &&
+						(filtered.message as { role?: string } | undefined)?.role === "assistant"
+					) {
+						heldAssistantStart = false;
+						openAssistantStart = true;
+						send({ type: "message_start", message: filtered.message });
+					}
 					send({ type: "message_update", message: filtered.message });
 				}
 				return;
