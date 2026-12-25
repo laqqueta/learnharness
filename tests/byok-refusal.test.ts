@@ -111,11 +111,11 @@ describe("isModelsRefusal — the job-record matcher", () => {
 
 describe("providerKeyMissing — the envelope factory (provider-key interlude, 2026-09-25)", () => {
 	it("names the provider from the curated label and carries the exact machine code", () => {
-		const envelope = providerKeyMissing("openrouter", ["strong"]);
+		const envelope = providerKeyMissing("deepseek", ["strong"]);
 		assert.deepEqual(envelope, {
-			error: "No OpenRouter key is set — add one in Settings → Providers",
+			error: "No DeepSeek key is set — add one in Settings → Providers",
 			code: PROVIDER_KEY_MISSING_CODE,
-			provider: "openrouter",
+			provider: "deepseek",
 			slots: ["strong"],
 		});
 		assert.equal(envelope.code, "provider_key_missing");
@@ -129,9 +129,9 @@ describe("providerKeyMissing — the envelope factory (provider-key interlude, 2
 
 describe("parseProviderKeyRefusal — the send refusal detector's twin (zero-keys wave)", () => {
 	it("reads the envelope's own code + invariant tail — the wording can never drift client-side", () => {
-		const REFUSED = JSON.stringify(providerKeyMissing("openrouter", ["strong"]));
+		const REFUSED = JSON.stringify(providerKeyMissing("deepseek", ["strong"]));
 		assert.equal(parseProviderKeyRefusal(REFUSED), true);
-		assert.equal(parseProviderKeyRefusal(JSON.stringify(providerKeyMissing("anthropic", ["strong", "vision"]))), true);
+		assert.equal(parseProviderKeyRefusal(JSON.stringify(providerKeyMissing("weird", ["strong", "vision"]))), true);
 	});
 
 	it("anything else is a real error — false, the honest banner stays", () => {
@@ -152,8 +152,8 @@ describe("isProviderKeyRefusal — the job-record matcher (provider-key interlud
 		assert.equal(isProviderKeyRefusal(modelsNotConfigured(["strong"]).error), false, "the models refusal is a different failure");
 	});
 	it("names the Providers section, and still matches job records saved with the old Keys wording", () => {
-		assert.equal(providerKeyMissing("openai", ["cheap"]).error, "No OpenAI key is set — add one in Settings → Providers");
-		assert.equal(isProviderKeyRefusal("No OpenAI key is set — add one in Settings → Keys"), true);
+		assert.equal(providerKeyMissing("deepseek", ["cheap"]).error, "No DeepSeek key is set — add one in Settings → Providers");
+		assert.equal(isProviderKeyRefusal("No DeepSeek key is set — add one in Settings → Keys"), true);
 	});
 });
 

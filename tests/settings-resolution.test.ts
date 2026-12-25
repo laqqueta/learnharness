@@ -68,7 +68,7 @@ describe("resolveSettings", () => {
 			version: 1,
 			general: { autoUpdate: false },
 			agent: {
-				models: { researcher: { model: { provider: "openrouter", id: "qwen/qwen3.8-flash" } } },
+				models: { researcher: { model: { provider: "deepseek", id: "deepseek-flash" } } },
 				tools: { research: false },
 				prompts: { "system-prompt.md": true },
 				search: { engine: "tavily" },
@@ -79,8 +79,8 @@ describe("resolveSettings", () => {
 		const eff = resolveSettings(record);
 		assert.equal(eff.general.autoUpdate, false);
 		assert.deepEqual(eff.agent.models.researcher, {
-			provider: "openrouter",
-			id: "qwen/qwen3.8-flash",
+			provider: "deepseek",
+			id: "deepseek-flash",
 			// thinking NOT overridden and no cheap slot → UNSET (the engine
 			// build resolves it from DEFAULT_THINKING_ORDER, not a pin).
 			thinkingLevel: undefined,
@@ -116,12 +116,12 @@ describe("resolveSettings", () => {
 	it("partial role override: thinkingLevel alone borrows the SLOT's model (or nothing, without one)", () => {
 		const eff = resolveSettings({
 			version: 1,
-			models: { cheap: { model: { provider: "zai", id: "glm-5.3-flash" } } },
+			models: { cheap: { model: { provider: "deepseek", id: "deepseek-flash" } } },
 			agent: { models: { extractor: { thinkingLevel: "medium" } } },
 		});
 		assert.deepEqual(eff.agent.models.extractor, {
-			provider: "zai",
-			id: "glm-5.3-flash",
+			provider: "deepseek",
+			id: "deepseek-flash",
 			thinkingLevel: "medium",
 		});
 		const bare = resolveSettings({ version: 1, agent: { models: { extractor: { thinkingLevel: "medium" } } } });
@@ -129,13 +129,13 @@ describe("resolveSettings", () => {
 	});
 
 	it("resolveModelSpec is field-independent per override aspect", () => {
-		const slots = { cheap: { model: { provider: "zai", id: "slot-model" }, thinkingLevel: "high" as const } };
+		const slots = { cheap: { model: { provider: "deepseek", id: "slot-model" }, thinkingLevel: "high" as const } };
 		assert.deepEqual(
-			resolveModelSpec("auditor", { model: { provider: "other", id: "x" } }, slots),
-			{ provider: "other", id: "x", thinkingLevel: "high" }, // override model + slot level
+			resolveModelSpec("auditor", { model: { provider: "antigravity", id: "x" } }, slots),
+			{ provider: "antigravity", id: "x", thinkingLevel: "high" }, // override model + slot level
 		);
 		assert.deepEqual(resolveModelSpec("auditor", { thinkingLevel: "max" }, slots), {
-			provider: "zai",
+			provider: "deepseek",
 			id: "slot-model",
 			thinkingLevel: "max", // override level + slot model
 		});
@@ -145,11 +145,11 @@ describe("resolveSettings", () => {
 
 describe("the slot tier (BYOK, owner 2026-09-22)", () => {
 	it("slot alone re-tiers every role of its tier (no role overrides present)", () => {
-		const eff = resolveSettings({ version: 1, models: { cheap: { model: { provider: "zai", id: "glm-5.3-flash" } } } });
+		const eff = resolveSettings({ version: 1, models: { cheap: { model: { provider: "deepseek", id: "deepseek-flash" } } } });
 		for (const role of ["researcher", "demoBuilder", "extractor", "auditor"] as const) {
 			assert.deepEqual(
 				eff.agent.models[role],
-				{ provider: "zai", id: "glm-5.3-flash", thinkingLevel: undefined }, // level unset → default order
+				{ provider: "deepseek", id: "deepseek-flash", thinkingLevel: undefined }, // level unset → default order
 				role,
 			);
 		}
@@ -160,21 +160,21 @@ describe("the slot tier (BYOK, owner 2026-09-22)", () => {
 	it("role override still beats the slot; each field independent", () => {
 		const eff = resolveSettings({
 			version: 1,
-			agent: { models: { researcher: { model: { provider: "groq", id: "r-override" } } } },
-			models: { cheap: { model: { provider: "zai", id: "r-slot" }, thinkingLevel: "high" } },
+			agent: { models: { researcher: { model: { provider: "antigravity", id: "r-override" } } } },
+			models: { cheap: { model: { provider: "deepseek", id: "r-slot" }, thinkingLevel: "high" } },
 		});
 		assert.deepEqual(eff.agent.models.researcher, {
-			provider: "groq",
+			provider: "antigravity",
 			id: "r-override",
 			thinkingLevel: "high", // slot level rides the override's model
 		});
-		assert.deepEqual(eff.agent.models.auditor, { provider: "zai", id: "r-slot", thinkingLevel: "high" });
+		assert.deepEqual(eff.agent.models.auditor, { provider: "deepseek", id: "r-slot", thinkingLevel: "high" });
 	});
 
 	it("vision slot covers visualMaker AND pdfReader; level-only slots resolve as NULL", () => {
-		const eff = resolveSettings({ version: 1, models: { vision: { model: { provider: "zai", id: "v-model" }, thinkingLevel: "max" } } });
-		assert.deepEqual(eff.agent.models.visualMaker, { provider: "zai", id: "v-model", thinkingLevel: "max" });
-		assert.deepEqual(eff.models.vision, { provider: "zai", id: "v-model", thinkingLevel: "max" });
+		const eff = resolveSettings({ version: 1, models: { vision: { model: { provider: "deepseek", id: "v-model" }, thinkingLevel: "max" } } });
+		assert.deepEqual(eff.agent.models.visualMaker, { provider: "deepseek", id: "v-model", thinkingLevel: "max" });
+		assert.deepEqual(eff.models.vision, { provider: "deepseek", id: "v-model", thinkingLevel: "max" });
 		// a stored level WITHOUT a model is inert (kept on disk, no phantom default)
 		const inert = resolveSettings({ version: 1, models: { strong: { thinkingLevel: "medium" } } });
 		assert.equal(inert.models.strong, null);
@@ -182,13 +182,13 @@ describe("the slot tier (BYOK, owner 2026-09-22)", () => {
 	});
 
 	it("resolveSlot: configured iff the model is present", () => {
-		assert.deepEqual(resolveSlot({ model: { provider: "zai", id: "m" }, thinkingLevel: "medium" }), {
-			provider: "zai",
+		assert.deepEqual(resolveSlot({ model: { provider: "deepseek", id: "m" }, thinkingLevel: "medium" }), {
+			provider: "deepseek",
 			id: "m",
 			thinkingLevel: "medium",
 		});
-		assert.deepEqual(resolveSlot({ model: { provider: "zai", id: "m" } }), {
-			provider: "zai",
+		assert.deepEqual(resolveSlot({ model: { provider: "deepseek", id: "m" } }), {
+			provider: "deepseek",
 			id: "m",
 			thinkingLevel: undefined, // unset → resolved from the default order at build
 		});
@@ -199,26 +199,26 @@ describe("the slot tier (BYOK, owner 2026-09-22)", () => {
 	it("resolveRoleSpec: background roles and the conversation pair share the chain", () => {
 		const record: UserSettings = {
 			version: 1,
-			models: { strong: { model: { provider: "zai", id: "strong-model" } } },
+			models: { strong: { model: { provider: "deepseek", id: "strong-model" } } },
 		};
 		// conversation pair: slot only (their override is chat-controlled)
 		assert.deepEqual(resolveRoleSpec("prober", record), {
-			provider: "zai",
+			provider: "deepseek",
 			id: "strong-model",
 			thinkingLevel: undefined, // level unset → default order at build
 		});
 		// background role override beats the slot
 		const withOverride: UserSettings = {
 			...record,
-			agent: { models: { researcher: { model: { provider: "groq", id: "r" } } } },
+			agent: { models: { researcher: { model: { provider: "antigravity", id: "r" } } } },
 		};
-		assert.deepEqual(resolveRoleSpec("researcher", withOverride), { provider: "groq", id: "r", thinkingLevel: undefined });
+		assert.deepEqual(resolveRoleSpec("researcher", withOverride), { provider: "antigravity", id: "r", thinkingLevel: undefined });
 		// pdfReader rides the vision slot (never a background override)
 		const visionRecord: UserSettings = {
 			version: 1,
-			models: { vision: { model: { provider: "zai", id: "v" }, thinkingLevel: "low" } },
+			models: { vision: { model: { provider: "deepseek", id: "v" }, thinkingLevel: "low" } },
 		};
-		assert.deepEqual(resolveRoleSpec("pdfReader", visionRecord), { provider: "zai", id: "v", thinkingLevel: "low" });
+		assert.deepEqual(resolveRoleSpec("pdfReader", visionRecord), { provider: "deepseek", id: "v", thinkingLevel: "low" });
 		assert.equal(resolveRoleSpec("teacher", null), undefined);
 	});
 });
@@ -227,28 +227,28 @@ describe("resolveConversationSpec (the turn gate's chain)", () => {
 	it("chat.model over the strong slot; null when both empty", () => {
 		assert.equal(resolveConversationSpec(undefined, null), null);
 		assert.deepEqual(
-			resolveConversationSpec(undefined, { provider: "zai", id: "s" }),
-			{ provider: "zai", id: "s", thinkingLevel: undefined },
+			resolveConversationSpec(undefined, { provider: "deepseek", id: "s" }),
+			{ provider: "deepseek", id: "s", thinkingLevel: undefined },
 		);
 		assert.deepEqual(
-			resolveConversationSpec({ model: { provider: "groq", id: "c" } }, null),
-			{ provider: "groq", id: "c", thinkingLevel: undefined },
+			resolveConversationSpec({ model: { provider: "antigravity", id: "c" } }, null),
+			{ provider: "antigravity", id: "c", thinkingLevel: undefined },
 		);
 	});
 
 	it("bare chat thinking level rides the strong slot's model", () => {
 		assert.deepEqual(
-			resolveConversationSpec({ thinkingLevel: "high" }, { provider: "zai", id: "s", thinkingLevel: "low" }),
-			{ provider: "zai", id: "s", thinkingLevel: "high" },
+			resolveConversationSpec({ thinkingLevel: "high" }, { provider: "deepseek", id: "s", thinkingLevel: "low" }),
+			{ provider: "deepseek", id: "s", thinkingLevel: "high" },
 		);
 		// chat.model present, strong unset: level may still ride the chat alone
 		assert.deepEqual(
-			resolveConversationSpec({ model: { provider: "groq", id: "c" }, thinkingLevel: "max" }, null),
-			{ provider: "groq", id: "c", thinkingLevel: "max" },
+			resolveConversationSpec({ model: { provider: "antigravity", id: "c" }, thinkingLevel: "max" }, null),
+			{ provider: "antigravity", id: "c", thinkingLevel: "max" },
 		);
 		// nothing set anywhere: unset level, not a phantom one
-		assert.deepEqual(resolveConversationSpec({ model: { provider: "groq", id: "c" } }, null), {
-			provider: "groq",
+		assert.deepEqual(resolveConversationSpec({ model: { provider: "antigravity", id: "c" } }, null), {
+			provider: "antigravity",
 			id: "c",
 			thinkingLevel: undefined,
 		});
@@ -256,16 +256,16 @@ describe("resolveConversationSpec (the turn gate's chain)", () => {
 });
 
 describe("resolveSideQuestionSpec", () => {
-	const strong = { model: { provider: "openrouter", id: "strong-1" }, thinkingLevel: "high" as const };
+	const strong = { model: { provider: "deepseek", id: "strong-1" }, thinkingLevel: "high" as const };
 	it("defaults to the chat's own model, then the strong slot", () => {
-		assert.deepEqual(resolveSideQuestionSpec({ model: { provider: "anthropic", id: "chat-m" } }, { version: 1, models: { strong } } as UserSettings),
-			{ provider: "anthropic", id: "chat-m", thinkingLevel: "high" });
+		assert.deepEqual(resolveSideQuestionSpec({ model: { provider: "antigravity", id: "chat-m" } }, { version: 1, models: { strong } } as UserSettings),
+			{ provider: "antigravity", id: "chat-m", thinkingLevel: "high" });
 		assert.deepEqual(resolveSideQuestionSpec(undefined, { version: 1, models: { strong } } as UserSettings),
-			{ provider: "openrouter", id: "strong-1", thinkingLevel: "high" });
+			{ provider: "deepseek", id: "strong-1", thinkingLevel: "high" });
 	});
 	it("lets the agent.models.sideQuestion override win field by field", () => {
 		const record = { version: 1, models: { strong }, agent: { models: { sideQuestion: { thinkingLevel: "low" } } } } as UserSettings;
-		assert.deepEqual(resolveSideQuestionSpec(undefined, record), { provider: "openrouter", id: "strong-1", thinkingLevel: "low" });
+		assert.deepEqual(resolveSideQuestionSpec(undefined, record), { provider: "deepseek", id: "strong-1", thinkingLevel: "low" });
 	});
 	it("is null with no model anywhere", () => { assert.equal(resolveSideQuestionSpec(undefined, null), null); });
 });

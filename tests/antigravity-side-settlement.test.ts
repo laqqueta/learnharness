@@ -12,7 +12,7 @@ import { withHeldChatRename } from "./helpers/held-chat-rename.ts";
 const scratch = mkdtempSync(join(tmpdir(), "lh-agy-side-settle-"));
 process.env.LH_DATA_DIR = scratch;
 process.env.LH_AUTH_FILE = join(scratch, "auth.json");
-process.env.OPENROUTER_API_KEY = "offline-test-presence-only";
+process.env.DEEPSEEK_API_KEY = "offline-test-presence-only";
 writeFileSync(process.env.LH_AUTH_FILE, "{}");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const { chatStore } = await import("../src/store/chats.ts");
@@ -212,13 +212,13 @@ test("cold metadata and missing refs do not change the side answer in public rea
 	const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, isBusy: () => false, isCompacting: () => false, readMetadata: () => null, projectSideThreads: sideChats.projectThreads });
 	assert.deepEqual(learning.getSession(chat.id)!.sideChats, stale.sideChats);
 	assert.deepEqual(chatStore.getChat(chat.id), stale);
-	settingsStore.writeSettings({ version: 1, agent: { models: { sideQuestion: { model: { provider: "openai", id: "gpt-4.1" } } } } });
+	settingsStore.writeSettings({ version: 1, agent: { models: { sideQuestion: { model: { provider: "deepseek", id: "deepseek-flash" } } } } });
 	assert.equal(sideChats.list(chat.id)!.threads[0]!.messages.at(-1)?.error, undefined, "another selected provider can read completed history");
 });
 
 test("cold native side continuation metadata never becomes a failed helper delivery in a non-AGY main turn", { timeout: 15_000 }, async () => {
 	const { chat, anchor } = session();
-	chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 	settingsStore.writeSettings({ version: 1, agent: { models: { sideQuestion: { model: { provider: "antigravity", id: engine.model.id }, thinkingLevel: "off" } } } });
 	setAntigravityModels([engine.model]);
 	const completed = doneFrom(await (await service().ask(chat.id, { anchor, text: "Explain", quotes: [] })).text());
@@ -233,7 +233,7 @@ test("cold native side continuation metadata never becomes a failed helper deliv
 	const contexts: TranscriptContext[] = [];
 	main.appendResponses([(context) => { contexts.push(context); return fauxAssistantMessage("Main lesson continues."); }]);
 	const response = await handleChatInput(chat.id, { type: "text", text: "Continue the lesson" }, opts => {
-		assert.equal(opts.engine?.model.provider, "openrouter", "actual main handler selects non-native provider");
+		assert.equal(opts.engine?.model.provider, "deepseek", "actual main handler selects non-native provider");
 		return createTeacherAgent(undefined, { ...opts, engine: { model: main.getModel(), streamFn: main.streamSimple } });
 	});
 	assert.equal(response.status, 200, await response.text());

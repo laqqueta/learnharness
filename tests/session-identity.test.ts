@@ -4,14 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { Type } from "typebox";
-import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, normalizeContext, type Model, type SimpleStreamOptions } from "@earendil-works/pi-ai";
-import { streamSimple as streamCodex } from "@earendil-works/pi-ai/api/openai-codex-responses";
-import { APP_IDENTITY, piEngineForSpec, piModels, type PiEngine } from "../src/agent/models.ts";
-import { buildOpenAiCompatibleProvider } from "../src/server/custom-provider.ts";
+import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, normalizeContext, type SimpleStreamOptions } from "@earendil-works/pi-ai";
+import { APP_IDENTITY, piEngineForSpec, type PiEngine } from "../src/agent/models.ts";
 import { createPluginWorkerService } from "../src/agent/plugin-workers.ts";
 import { createProberAgent, createTeacherAgent, createPracticeAgent, type AgentBuildOptions } from "../src/agent/teacher-agent.ts";
 import { streamSideAnswer } from "../src/agent/side-chat.ts";
-import { CLAUDE_CODE_PROVIDER } from "../src/agent/claude-code/constants.ts";
 import { runSubagent } from "../src/agent/subagents/pi-run.ts";
 import { healToolRecord } from "../src/agent/tools/heal.ts";
 import type { ModelCatalogResponse } from "../src/core/contracts/models.ts";
@@ -19,13 +16,7 @@ import { createPluginInference } from "../src/server/plugin-inference.ts";
 import { createPluginTaskRecordStore } from "../src/store/plugin-task-records.ts";
 import metadata from "../package.json" with { type: "json" };
 
-// Pin the published routes rather than deriving expectations from the same SDK.
-const openCodeGoRoutes = [
-	["claude-haiku-5-5", "/inference/go/anthropic/v1/messages"],
-	["gemini-4-argon", "/inference/go/google/v1beta/models/gemini-4-argon:streamGenerateContent"],
-	["glm-5.3", "/inference/go/openai/v1/chat/completions"],
-	["gpt-6-luna", "/inference/go/openai/v1/responses"],
-] as const;
+const deepseekIds = ["deepseek-flash", "deepseek-v4-pro"] as const;
 
 const factories = [
 	(opts: AgentBuildOptions) => createProberAgent({ chatId: opts.chatId, searchAvailable: () => false } as never, opts),
@@ -60,7 +51,7 @@ function nativeCatalogFor(model: { provider: string; id: string }): ModelCatalog
 async function closed<T>(run: () => Promise<T>): Promise<T> {
 	const env = process.env;
 	const fetch = globalThis.fetch;
-	process.env = { NODE_ENV: "test", HOME: "/nonexistent/session-identity", OPENROUTER_API_KEY: "dummy-router", OPENCODE_API_KEY: "dummy-go", OPENAI_API_KEY: "dummy-openai" };
+	process.env = { NODE_ENV: "test", HOME: "/nonexistent/session-identity", DEEPSEEK_API_KEY: "dummy-deepseek" };
 	globalThis.fetch = async () => { throw new Error("CLOSED: unexpected fetch"); };
 	try { return await run(); } finally { process.env = env; globalThis.fetch = fetch; }
 }
@@ -111,214 +102,79 @@ describe("native app and conversation identity", { concurrency: false }, () => {
 		}
 	});
 
-	for (const [provider, id, endpoint] of [
-		...openCodeGoRoutes.map(([id, endpoint]) => ["opencode-go", id, endpoint] as const),
-		["openrouter", "openrouter/free", "/api/v1/chat/completions"],
-	] as const) {
-		it(`complete native ${provider}/${id} foreground serialization carries app identity and exact sessions`, async () => closed(async () => {
-			const engine = piEngineForSpec({ provider, id, thinkingLevel: "off" });
+	for (const id of deepseekIds) {
+		it(`complete native deepseek/${id} foreground serialization carries app identity`, async () => closed(async () => {
+			const engine = piEngineForSpec({ provider: "deepseek", id, thinkingLevel: "off" });
 			const requests: Request[] = [];
 			globalThis.fetch = async (input, init) => { const request = new Request(input, init); requests.push(request); await request.text(); return new Response('{"error":{"message":"closed fixture"}}', { status: 400, headers: { "content-type": "application/json" } }); };
 			for (const factory of factories) await factory({ engine, chatId: "chat_wire_exact", tools: {} }).prompt("offline");
 			assert.equal(requests.length, 3);
 			for (const request of requests) {
-				assert.equal(new URL(request.url).pathname, endpoint);
+				assert.equal(new URL(request.url).origin, "https://api.deepseek.com");
+				assert.equal(new URL(request.url).pathname, "/chat/completions");
 				assert.equal(request.headers.get("user-agent"), `learnharness/${metadata.version}`);
-				if (provider === "opencode-go") {
-					assert.equal(new URL(request.url).origin, "https://opencode.ai");
-					assert.equal(request.headers.get("x-opencode-client"), metadata.name);
-					assert.equal(request.headers.get("x-opencode-session"), "chat_wire_exact");
-					assert.ok(!JSON.stringify(Object.fromEntries(request.headers)).includes("dummy-router"));
-				} else {
-					assert.equal(new URL(request.url).origin, "https://openrouter.ai");
-					assert.equal(request.headers.get("x-openrouter-title"), metadata.name);
-					assert.equal(request.headers.get("http-referer"), metadata.homepage);
-					assert.equal(request.headers.get("x-session-id"), "chat_wire_exact");
-				}
+				assert.equal(request.headers.get("authorization"), "Bearer dummy-deepseek");
 			}
 		}));
 	}
 
-	for (const [id, endpoint] of openCodeGoRoutes) {
-		for (const cacheRetention of [undefined, "none"] as const) it(`side questions carry the chat id so OpenCode Go can route ${id} (cache ${cacheRetention ?? "default"})`, async () => closed(async () => {
-			const engine = piEngineForSpec({ provider: "opencode-go", id, thinkingLevel: "off" }, false, undefined, () => cacheRetention);
+	it("side questions preserve native chat session id and cache retention through engine dispatch", async () => closed(async () => {
+		for (const cacheRetention of [undefined, "none"] as const) {
+			const base = piEngineForSpec({ provider: "deepseek", id: "deepseek-flash", thinkingLevel: "off" }, () => cacheRetention);
+			const seen: SimpleStreamOptions[] = [];
+			const engine: PiEngine = {
+				...base,
+				streamFn: (model, context, options) => {
+					seen.push(options ?? {});
+					return base.streamFn(model, context, options);
+				},
+			};
 			const requests: Request[] = [];
-			globalThis.fetch = async (input, init) => { const request = new Request(input, init); requests.push(request); await request.text(); return new Response('{"error":{"message":"closed fixture"}}', { status: 400, headers: { "content-type": "application/json" } }); };
+			globalThis.fetch = async (input, init) => { const request = new Request(input, init); requests.push(request); await request.text(); return Response.json({ error: { message: "closed fixture" } }, { status: 400 }); };
 			const result = await streamSideAnswer({ engine, instructions: "Offline", turns: [{ role: "user", text: "Why this step?" }], chatId: "chat_wire_side" });
 			assert.equal(result.outcome, "error");
 			assert.equal(requests.length, 1);
-			assert.equal(new URL(requests[0]!.url).pathname, endpoint);
-			assert.equal(requests[0]!.headers.get("x-opencode-session"), "chat_wire_side");
-			assert.equal(requests[0]!.headers.get("x-opencode-client"), metadata.name);
-		}));
-	}
-
-	it("side questions route custom OpenCode endpoints through the SDK's host detection", async () => closed(async () => {
-		const models = piModels();
-		models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "https://opencode.ai/inference/go/openai/v1", models: [{ id: "deepseek-v4.1-flash" }] }));
-		try {
-			const engine = piEngineForSpec({ provider: "custom", id: "deepseek-v4.1-flash", thinkingLevel: "off" });
-			const requests: Request[] = [];
-			globalThis.fetch = async (input, init) => { const request = new Request(input, init); requests.push(request); await request.text(); return Response.json({}, { status: 400 }); };
-			for (let question = 0; question < 2; question++) {
-				const result = await streamSideAnswer({ engine, instructions: "Offline", turns: [{ role: "user", text: "Why?" }], chatId: "chat_custom_side" });
-				assert.equal(result.outcome, "error");
-			}
-			assert.equal(requests.length, 2);
-			for (const request of requests) {
-				assert.equal(request.url, "https://opencode.ai/inference/go/openai/v1/chat/completions");
-				assert.equal(request.headers.get("x-opencode-session"), "chat_custom_side");
-				assert.equal(request.headers.get("x-opencode-client"), metadata.name);
-				assert.equal(request.headers.get("authorization"), "Bearer not-needed");
-			}
-		} finally { models.deleteProvider("custom"); }
+			assert.equal(seen[0]?.sessionId, "chat_wire_side");
+			assert.equal(requests[0]!.headers.get("user-agent"), `learnharness/${metadata.version}`);
+		}
 	}));
-
-	for (const [provider, id, header] of [["openrouter", "openrouter/free", "x-session-id"], ["openai", "gpt-4o-mini", "session-id"]] as const) {
-		it(`side questions preserve native ${provider} affinity without OpenCode headers`, async () => closed(async () => {
-			const engine = piEngineForSpec({ provider, id, thinkingLevel: "off" });
-			const requests: Request[] = [];
-			globalThis.fetch = async (input, init) => { const request = new Request(input, init); requests.push(request); await request.text(); return Response.json({}, { status: 400 }); };
-			await streamSideAnswer({ engine, instructions: "Offline", turns: [{ role: "user", text: "Why?" }], chatId: "chat_native_side" });
-			assert.equal(requests.length, 1);
-			assert.equal(requests[0]!.headers.get(header), "chat_native_side");
-			assert.equal(requests[0]!.headers.get("x-opencode-session"), null);
-			assert.equal(requests[0]!.headers.get("x-opencode-client"), null);
-		}));
-	}
-
-	for (const [provider, id, endpoint] of [
-		...openCodeGoRoutes.map(([id, endpoint]) => ["opencode-go", id, endpoint] as const),
-		["custom", "deepseek-v4.1-flash", "/inference/go/openai/v1/chat/completions"],
-	] as const) {
-		it(`one-shot ${provider}/${id} calls carry private routing ids with caching off`, async () => closed(async () => {
-			const directory = mkdtempSync(path.join(tmpdir(), "lh-plugin-oneshot-session-"));
-			const controller = new AbortController();
-			if (provider === "custom") piModels().setProvider(buildOpenAiCompatibleProvider({ baseUrl: "https://opencode.ai/inference/go/openai/v1", models: [{ id }] }));
-			try {
-				const pin = { provider, id, thinkingLevel: "off" as const };
-				const adapter = createPluginInference({ signal: controller.signal, dataDirectory: directory }, {
-					catalog: () => nativeCatalogFor(pin), providerKeyPresent: () => true, engineForSpec: spec => piEngineForSpec(spec),
-				});
-				const requests: Request[] = [];
-				globalThis.fetch = async (input, init) => { const request = new Request(input, init); requests.push(request); await request.text(); return Response.json({ error: { message: "closed fixture" } }, { status: 400 }); };
-				const request = { model: pin, context: { messages: [{ role: "user" as const, content: "Offline", timestamp: 1 }] }, options: { cacheRetention: "none" as const, maxRetries: 0 } };
-				const complete = await adapter.inference.complete({ ...request, purpose: "user" });
-				assert.equal(complete.stopReason, "error");
-				const events = [];
-				for await (const event of adapter.inference.stream({ ...request, purpose: "background" })) events.push(event);
-				assert.equal(events.at(-1)?.type, "error");
-				assert.equal(requests.length, 2);
-				const ids = requests.map((request) => request.headers.get("x-opencode-session"));
-				for (const session of ids) assert.match(session ?? "", /^[0-9a-f-]{36}$/);
-				assert.notEqual(ids[0], ids[1]);
-				for (const request of requests) {
-					assert.equal(new URL(request.url).origin, "https://opencode.ai");
-					assert.equal(new URL(request.url).pathname, endpoint);
-					assert.equal(request.headers.get("x-opencode-client"), metadata.name);
-					assert.equal(request.headers.get("user-agent"), `learnharness/${metadata.version}`);
-				}
-			} finally {
-				controller.abort();
-				if (provider === "custom") piModels().deleteProvider("custom");
-				rmSync(directory, { recursive: true, force: true });
-			}
-		}));
-	}
 
 	it("one-shot routing identity stays stable across a native transport retry", async () => closed(async () => {
 		const directory = mkdtempSync(path.join(tmpdir(), "lh-plugin-oneshot-retry-"));
 		const controller = new AbortController();
 		try {
-			const pin = { provider: "opencode-go", id: "glm-5.3", thinkingLevel: "off" as const };
+			const pin = { provider: "deepseek", id: "deepseek-flash", thinkingLevel: "off" as const };
+			const sessionIds: (string | undefined)[] = [];
 			const adapter = createPluginInference({ signal: controller.signal, dataDirectory: directory }, {
-				catalog: () => nativeCatalogFor(pin), providerKeyPresent: () => true, engineForSpec: spec => piEngineForSpec(spec),
+				catalog: () => nativeCatalogFor(pin), providerKeyPresent: () => true,
+				engineForSpec: (spec) => {
+					const base = piEngineForSpec(spec);
+					return { ...base, streamFn: (m, c, o) => { sessionIds.push(o?.sessionId); return base.streamFn(m, c, o); } };
+				},
 			});
-			const ids: (string | null)[] = [];
+			let attempts = 0;
 			globalThis.fetch = async (input, init) => {
-				const request = new Request(input, init); ids.push(request.headers.get("x-opencode-session")); await request.text();
-				return Response.json({ error: { message: "closed fixture" } }, { status: ids.length === 1 ? 503 : 400, headers: { "retry-after-ms": "0" } });
+				const request = new Request(input, init); await request.text();
+				attempts++;
+				return Response.json({ error: { message: "closed fixture" } }, { status: attempts === 1 ? 503 : 400, headers: { "retry-after-ms": "0" } });
 			};
 			await adapter.inference.complete({ model: pin, purpose: "user", context: { messages: [{ role: "user", content: "Offline", timestamp: 1 }] }, options: { maxRetries: 1 } });
-			assert.equal(ids.length, 2);
-			assert.match(ids[0] ?? "", /^[0-9a-f-]{36}$/);
-			assert.equal(ids[0], ids[1]);
+			assert.equal(attempts, 2);
+			assert.equal(sessionIds.length, 1);
+			assert.match(sessionIds[0] ?? "", /^[0-9a-f-]{36}$/);
 		} finally { controller.abort(); rmSync(directory, { recursive: true, force: true }); }
 	}));
 
-	it("side questions never resume a Claude Code live process", async () => {
-		const faux = createFauxCore({});
-		faux.setResponses([fauxAssistantMessage([fauxText("offline answer")])]);
-		const seen: (string | undefined)[] = [];
-		const engine: PiEngine = {
-			model: { ...faux.getModel(), provider: CLAUDE_CODE_PROVIDER },
-			level: "off",
-			streamFn: (model, context, options) => { seen.push(options?.sessionId); return faux.streamSimple(model, context, options); },
-		};
-		const result = await streamSideAnswer({ engine, instructions: "Offline", turns: [{ role: "user", text: "Why?" }], chatId: "chat_side_claude" });
-		assert.equal(result.outcome, "done");
-		assert.deepEqual(seen, [undefined]);
-	});
-
-	it("native OpenAI cache keys clamp to 64 characters while affinity retains exact session", async () => closed(async () => {
-		const engine = piEngineForSpec({ provider: "openai", id: "gpt-4o-mini", thinkingLevel: "off" });
-		const sessionId = "chat_" + "a".repeat(70);
-		let body: Record<string, unknown> = {};
+	it("SDK native header precedence remains untouched", async () => closed(async () => {
+		const engine = piEngineForSpec({ provider: "deepseek", id: "deepseek-flash", thinkingLevel: "off" });
 		let headers = new Headers();
-		globalThis.fetch = async (input, init) => { const request = new Request(input, init); headers = request.headers; body = JSON.parse(await request.text()); return new Response("{}", { status: 400, headers: { "content-type": "application/json" } }); };
-		await createTeacherAgent(undefined, { engine, chatId: sessionId, tools: {} }).prompt("offline");
-		assert.equal(body.prompt_cache_key, Array.from(sessionId).slice(0, 64).join(""));
-		assert.equal(headers.get("session-id"), sessionId);
-	}));
-
-	it("native OpenAI cache-key clamp counts Unicode code points, not UTF-16 units", async () => closed(async () => {
-		const engine = piEngineForSpec({ provider: "openai", id: "gpt-4o-mini", thinkingLevel: "off" });
-		const sessionId = "chat_" + "😀".repeat(70);
-		let payload: unknown;
-		// HTTP affinity headers cannot encode emoji. Observe native payload
-		// serialization before transport, then stop deliberately (no accounts).
-		await engine.streamFn(engine.model, normalizeContext({ messages: [{ role: "user", content: "offline", timestamp: 1 }] }), {
-			sessionId,
-			onPayload: (value) => { payload = value; throw new Error("CLOSED: payload captured"); },
-		}).result();
-		assert.equal((payload as { prompt_cache_key: string }).prompt_cache_key, Array.from(sessionId).slice(0, 64).join(""));
-	}));
-
-	it("native Codex serialization shares the 64-code-point clamp without an account or OAuth flow", async () => closed(async () => {
-		const engine = piEngineForSpec({ provider: "openai-codex", id: "gpt-6-luna", thinkingLevel: "off" });
-		// Synthetic, unsigned fixture token solely satisfies native local claim
-		// decoding. Stop at payload capture: no account, OAuth, or fetch.
-		const claims = { "https://api.openai.com/auth": { chatgpt_account_id: "offline-fixture" } };
-		const apiKey = `dummy.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.dummy`;
-		for (const sessionId of ["chat_" + "a".repeat(70), "chat_" + "😀".repeat(70)]) {
-			let payload: unknown;
-			// The app intentionally has no Codex auth row: exercise the native
-			// serializer directly rather than adding an OAuth configuration path.
-			assert.equal(engine.model.api, "openai-codex-responses");
-			const result = await streamCodex(engine.model as Model<"openai-codex-responses">, normalizeContext({ messages: [{ role: "user", content: "offline", timestamp: 1 }] }), {
-				apiKey, sessionId, identity: APP_IDENTITY,
-				onPayload: (value) => { payload = value; throw new Error("CLOSED: payload captured"); },
-			}).result();
-			assert.ok(payload, result.errorMessage);
-			assert.equal((payload as { prompt_cache_key: string }).prompt_cache_key, Array.from(sessionId).slice(0, 64).join(""));
-		}
-	}));
-
-	it("SDK native header precedence and cache-off behavior remain untouched", async () => closed(async () => {
-		const engine = piEngineForSpec({ provider: "opencode-go", id: "gpt-6-luna", thinkingLevel: "off" });
-		let headers = new Headers();
-		let body: Record<string, unknown> = {};
-		globalThis.fetch = async (input, init) => { const request = new Request(input, init); headers = request.headers; body = JSON.parse(await request.text()); return new Response("{}", { status: 400, headers: { "content-type": "application/json" } }); };
-		await engine.streamFn(engine.model, normalizeContext({ messages: [{ role: "user", content: "offline", timestamp: 1 }] }), { sessionId: "chat_cache_off", cacheRetention: "none", headers: { "user-agent": "explicit-sdk-override", "x-opencode-client": null } }).result();
+		globalThis.fetch = async (input, init) => { const request = new Request(input, init); headers = request.headers; await request.text(); return new Response("{}", { status: 400, headers: { "content-type": "application/json" } }); };
+		await engine.streamFn(engine.model, normalizeContext({ messages: [{ role: "user", content: "offline", timestamp: 1 }] }), { sessionId: "chat_cache_off", cacheRetention: "none", headers: { "user-agent": "explicit-sdk-override" } }).result();
 		assert.equal(headers.get("user-agent"), "explicit-sdk-override");
-		assert.equal(headers.get("x-opencode-client"), null);
-		// Native OpenCode routing identity remains even with cache retention off.
-		assert.equal(headers.get("x-opencode-session"), "chat_cache_off");
-		assert.equal(body.prompt_cache_key, undefined);
 	}));
 
 	it("completed malformed native JSON stays rejected despite app prepareArguments healing", async () => closed(async () => {
-		const engine = piEngineForSpec({ provider: "openrouter", id: "openai/gpt-4o-mini", thinkingLevel: "off" });
+		const engine = piEngineForSpec({ provider: "deepseek", id: "deepseek-flash", thinkingLevel: "off" });
 		const malformed = '{"value":';
 		globalThis.fetch = async () => new Response(`data: ${JSON.stringify({ id: "offline", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_bad", type: "function", function: { name: "check", arguments: malformed } }] }, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
 		let executed = 0;
@@ -337,17 +193,21 @@ describe("native app and conversation identity", { concurrency: false }, () => {
 	}));
 
 	for (const [id, thinkingLevel, cacheRetention] of [
-		["glm-5.3", "off", undefined],
-		["deepseek-v4.1-flash", "high", "none"],
+		["deepseek-flash", "off", undefined],
+		["deepseek-v4-pro", "high", "none"],
 	] as const) it(`plugin workers keep isolated ${id} sessions across tool rounds (cache ${cacheRetention ?? "default"})`, async () => closed(async () => {
 		const directory = mkdtempSync(path.join(tmpdir(), "lh-plugin-worker-session-"));
 		const signal = new AbortController();
-		const pin = { provider: "opencode-go", id, thinkingLevel };
+		const pin = { provider: "deepseek", id, thinkingLevel };
 		const catalog = nativeCatalogFor(pin);
+		const seenSessions: (string | undefined)[] = [];
 		const adapter = createPluginInference({ signal: signal.signal, dataDirectory: directory }, {
 			catalog: () => catalog,
 			providerKeyPresent: () => true,
-			engineForSpec: (spec) => piEngineForSpec(spec),
+			engineForSpec: (spec) => {
+				const base = piEngineForSpec(spec);
+				return { ...base, streamFn: (m, c, o) => { seenSessions.push(o?.sessionId); return base.streamFn(m, c, o); } };
+			},
 		});
 		const service = createPluginWorkerService({
 			store: createPluginTaskRecordStore(path.join(directory, "tasks")),
@@ -380,18 +240,16 @@ describe("native app and conversation identity", { concurrency: false }, () => {
 				const outcome = await service.wait(started.id);
 				assert.equal(outcome.status, "succeeded", JSON.stringify(outcome));
 				assert.equal(requests.length, (chunk + 1) * 2);
-				const session = requests[chunk * 2]!.headers.get("x-opencode-session");
+				const session = seenSessions[chunk * 2];
 				assert.match(session ?? "", /^[0-9a-f-]{36}$/);
-				assert.equal(requests[chunk * 2 + 1]!.headers.get("x-opencode-session"), session);
+				assert.equal(seenSessions[chunk * 2 + 1], session);
 				assert(!sessions.has(session!), "different tasks cannot share a provider session");
 				sessions.add(session!);
 			}
 			for (const request of requests) {
-				assert.equal(new URL(request.url).origin, "https://opencode.ai");
-				assert.equal(new URL(request.url).pathname, "/inference/go/openai/v1/chat/completions");
-				assert.equal(request.headers.get("x-opencode-client"), metadata.name);
+				assert.equal(new URL(request.url).origin, "https://api.deepseek.com");
+				assert.equal(new URL(request.url).pathname, "/chat/completions");
 				assert.equal(request.headers.get("user-agent"), `learnharness/${metadata.version}`);
-				assert.ok(!JSON.stringify(Object.fromEntries(request.headers)).includes("dummy-router"));
 			}
 		} finally {
 			await service.dispose().catch(() => {});
@@ -400,43 +258,33 @@ describe("native app and conversation identity", { concurrency: false }, () => {
 		}
 	}));
 
-	for (const [provider, id] of [["openrouter", "openrouter/free"], ["openai", "gpt-4o-mini"]] as const) {
-		it(`managed ${provider} requests preserve native session affinity and caching`, async () => closed(async () => {
-			const directory = mkdtempSync(path.join(tmpdir(), "lh-plugin-native-session-"));
-			const controller = new AbortController();
-			try {
-				const pin = { provider, id, thinkingLevel: "off" as const };
-				const adapter = createPluginInference({ signal: controller.signal, dataDirectory: directory }, {
-					catalog: () => nativeCatalogFor(pin), providerKeyPresent: () => true, engineForSpec: spec => piEngineForSpec(spec),
-				});
-				const engine = await adapter.engineFor(pin, "user");
-				let sessionId: string | undefined;
-				const requests: { headers: Headers; body: Record<string, unknown> }[] = [];
-				globalThis.fetch = async (input, init) => {
-					const request = new Request(input, init);
-					requests.push({ headers: request.headers, body: JSON.parse(await request.text()) });
-					return new Response('{"error":{"message":"closed fixture"}}', { status: 400, headers: { "content-type": "application/json" } });
-				};
-				await assert.rejects(runSubagent([], {
-					engine: { ...engine, streamFn: (model, context, options) => { sessionId = options?.sessionId; return engine.streamFn(model, context, options); } },
-					systemPrompt: "Offline", prompt: "Offline", maxTurns: 1,
-				}), /closed fixture/);
-				assert.match(sessionId ?? "", /^[0-9a-f-]{36}$/);
-				assert.equal(requests.length, 1);
-				const { headers, body } = requests[0]!;
-				assert.equal(headers.get("x-opencode-session"), null);
-				assert.equal(headers.get("user-agent"), `learnharness/${metadata.version}`);
-				if (provider === "openrouter") {
-					assert.equal(headers.get("x-session-id"), sessionId);
-					assert.equal(headers.get("x-openrouter-title"), metadata.name);
-				} else {
-					assert.equal(headers.get("session-id"), sessionId);
-					assert.equal(body.prompt_cache_key, sessionId);
-				}
-			} finally {
-				controller.abort();
-				rmSync(directory, { recursive: true, force: true });
-			}
-		}));
-	}
+	it("managed deepseek requests preserve native session identity and app user-agent", async () => closed(async () => {
+		const directory = mkdtempSync(path.join(tmpdir(), "lh-plugin-native-session-"));
+		const controller = new AbortController();
+		try {
+			const pin = { provider: "deepseek", id: "deepseek-flash", thinkingLevel: "off" as const };
+			const adapter = createPluginInference({ signal: controller.signal, dataDirectory: directory }, {
+				catalog: () => nativeCatalogFor(pin), providerKeyPresent: () => true, engineForSpec: spec => piEngineForSpec(spec),
+			});
+			const engine = await adapter.engineFor(pin, "user");
+			let sessionId: string | undefined;
+			const requests: { headers: Headers }[] = [];
+			globalThis.fetch = async (input, init) => {
+				const request = new Request(input, init);
+				requests.push({ headers: request.headers });
+				await request.text();
+				return new Response('{"error":{"message":"closed fixture"}}', { status: 400, headers: { "content-type": "application/json" } });
+			};
+			await assert.rejects(runSubagent([], {
+				engine: { ...engine, streamFn: (model, context, options) => { sessionId = options?.sessionId; return engine.streamFn(model, context, options); } },
+				systemPrompt: "Offline", prompt: "Offline", maxTurns: 1,
+			}), /closed fixture/);
+			assert.match(sessionId ?? "", /^[0-9a-f-]{36}$/);
+			assert.equal(requests.length, 1);
+			assert.equal(requests[0]!.headers.get("user-agent"), `learnharness/${metadata.version}`);
+		} finally {
+			controller.abort();
+			rmSync(directory, { recursive: true, force: true });
+		}
+	}));
 });

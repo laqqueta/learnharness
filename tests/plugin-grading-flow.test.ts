@@ -12,7 +12,7 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-grading-flow-"));
 process.env.LH_DATA_DIR = path.join(root, "data");
 process.env.LH_AUTH_FILE = path.join(root, "auth.json");
-process.env.OPENROUTER_API_KEY = "isolated-key-presence-only";
+process.env.DEEPSEEK_API_KEY = "isolated-key-presence-only";
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("Unexpected network in grading flow"); };
 const location = path.join(root, "data", "plugins", "grading-fixture", "dist");
@@ -40,7 +40,7 @@ async function fixture(t: TestContext, grade: (context: PluginQuestionGradingCon
 		probe: { toolName, description: "Pose code" }, gradeAnswer: grade });
 	t.after(off);
 	const chat = chatStore.createChat("Isolated grading flow");
-	chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 	const assistantId = `${id}-assistant`;
 	const occurrence = { messageId: assistantId, contentIndex: 0, toolCallId: `${id}-call`, toolName };
 	const snapshot = { protocolVersion: 2, pluginId: "grading-fixture", typeId: id, label: "Code", variant: "probe", questionId: `${id}-question`, occurrence, contractVersion: 1,
@@ -135,12 +135,12 @@ test("a model change during grading preserves the admitted model and applies onl
 	t.after(() => release.resolve(true));
 	const f = await fixture(t, async context => { gradingSignal = context.signal; started.resolve(); return release.promise; });
 	const response = f.post(); await f.waitStarted(started.promise, response);
-	const nextSettings = { model: { provider: "openai", id: "gpt-4" } };
+	const nextSettings = { model: { provider: "deepseek", id: "deepseek-v4-pro" } };
 	chatStore.saveSettings(f.chat.id, nextSettings);
 	assert.equal(gradingSignal.aborted, false);
 	release.resolve(true); await f.settle(await response);
 	assert.deepEqual(f.answer().details.grading, { result: true });
-	assert.equal(f.engineModel(), "z-ai/glm-5.3-flash"); assert.deepEqual(f.saved().settings, nextSettings);
+	assert.equal(f.engineModel(), "deepseek-flash"); assert.deepEqual(f.saved().settings, nextSettings);
 });
 
 test("HTTP abandonment and view detach do not cancel accepted grading work", { timeout: 10000 }, async t => {

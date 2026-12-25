@@ -88,7 +88,7 @@ const createdChats: string[] = [];
 // The key-presence turn gate (provider-key interlude, 2026-09-25): scripted
 // turns pin openrouter per chat — the gate reads env-first truth, so the
 // key must be present in the test process like any real setup.
-process.env.OPENROUTER_API_KEY ??= "test-key-presence-gate";
+process.env.DEEPSEEK_API_KEY ??= "test-key-presence-gate";
 const createdJobs: string[] = [];
 
 function trackChat(id: string) {
@@ -518,7 +518,7 @@ describe("dispatch (async protocol §2)", () => {
 	it("visual dispatch saves normalized job input without changing the tool call in history", async () => {
 		const chat = chatStore.createChat("Test: blank visual image dispatch");
 		trackChat(chat.id);
-		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 		const args = { brief: "Draw a triangle.", image: "" };
 		const engine = fauxEngine([
 			fauxAssistantMessage([fauxToolCall("visual", args, { id: "call-visual" })], { stopReason: "toolUse" }),
@@ -548,7 +548,7 @@ describe("dispatch (async protocol §2)", () => {
 		trackChat(chat.id);
 		// BYOK turn gate (owner, 2026-09-22): the scripted chat needs a
 		// conversation model — the per-chat pin, exactly like the setup flow.
-		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 
 		const delivery = fakeDeliver();
 		const search = stubSearch();

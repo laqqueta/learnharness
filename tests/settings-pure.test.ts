@@ -324,17 +324,12 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 		assert.ok(!out.toolRows[1]!.present);
 	});
 
-	it("stored Qwen regional keys stay in the editable provider group; Add offers the plan-specific keys", () => {
-		const known = AUTH_PROVIDER_KEYS.filter(({ id }) => id.startsWith("qwen-token-plan"));
-		const regional = ["QWEN_TOKEN_PLAN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY"];
-		const out = classifyKeys(regional.map((id) => synth(id, true)), known);
-		assert.deepEqual(out.providerRows.map(({ id }) => id), regional);
+	it("stored DeepSeek key stays in the editable provider group; Add offers nothing when already present", () => {
+		const out = classifyKeys([synth("DEEPSEEK_API_KEY", true)], AUTH_PROVIDER_KEYS);
+		assert.deepEqual(out.providerRows.map(({ id }) => id), ["DEEPSEEK_API_KEY"]);
 		assert.deepEqual(out.unknownRows, []);
-		assert.deepEqual(out.addable.map(({ envVar }) => envVar), [
-			"QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
-			"QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
-		]);
-		assert.deepEqual(regional.map((id) => providerKeyLabel(id, known)), ["Qwen Token Plan", "Qwen Token Plan CN"]);
+		assert.deepEqual(out.addable, []);
+		assert.equal(providerKeyLabel("DEEPSEEK_API_KEY", AUTH_PROVIDER_KEYS), "DeepSeek");
 	});
 
 	it("unknown file vars surface read-only, out of the provider rows", () => {
@@ -375,17 +370,17 @@ describe("first-run gate — slotsConfigured + setupStage (model-slots wave)", (
 		assert.equal(slotsConfigured({}), false, "empty models section");
 		assert.equal(
 			slotsConfigured({
-				strong: { model: { provider: "zai", id: "glm-5.3-flash" } },
-				cheap: { model: { provider: "zai", id: "glm-4.7-flash" } },
+				strong: { model: { provider: "deepseek", id: "deepseek-v4-pro" } },
+				cheap: { model: { provider: "deepseek", id: "deepseek-flash" } },
 			}),
 			false,
 			"vision missing",
 		);
 		assert.equal(
 			slotsConfigured({
-				strong: { model: { provider: "zai", id: "glm-5.3-flash" } },
-				cheap: { model: { provider: "zai", id: "glm-4.7-flash" } },
-				vision: { model: { provider: "openai", id: "gpt-5.2" } },
+				strong: { model: { provider: "deepseek", id: "deepseek-v4-pro" } },
+				cheap: { model: { provider: "deepseek", id: "deepseek-flash" } },
+				vision: { model: { provider: "antigravity", id: "gemini-4-pro" } },
 			}),
 			true,
 			"all three picked",

@@ -13,7 +13,7 @@ assert.equal(process.env.NODE_ENV, "test");
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-malformed-question-"));
 process.env.LH_DATA_DIR = path.join(scratch, "data");
 process.env.LH_AUTH_FILE = path.join(scratch, "auth.json");
-process.env.OPENROUTER_API_KEY = "offline-key-presence-only";
+process.env.DEEPSEEK_API_KEY = "offline-key-presence-only";
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
@@ -45,7 +45,7 @@ function scripted(steps: FauxResponseStep[]) {
 const replacement = () => fauxAssistantMessage([fauxToolCall("quiz", valid, { id: "replacement" })], { stopReason: "toolUse" });
 function configured(messages: LhMessage[] = []) {
 	const chat = chatStore.createChat("Offline malformed question");
-	chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 	chatStore.saveTree(chat.id, { nodes: [{ id: "fixture", title: "Fixture" }], edges: [], version: 1 });
 	chatStore.saveMessages(chat.id, messages);
 	return chat.id;

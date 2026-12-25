@@ -7,12 +7,14 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { Type } from "typebox";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { ChatInput } from "../src/core/input-events.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-side-compaction-"));
 process.env.LH_DATA_DIR = path.join(root, "data");
 process.env.LH_AUTH_FILE = path.join(root, "auth.json");
+process.env.DEEPSEEK_API_KEY = "offline-presence-only";
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const fetch = globalThis.fetch;
 globalThis.fetch = async () => { throw Error("Unexpected network in offline compaction route regression"); };
@@ -83,7 +85,7 @@ for (const practice of [false, true]) test(`${practice ? "plugin practice submis
 		assert.ok(projectedContextTokens(canonical, promptTokens) < 80000, "saved history alone does not trigger compaction");
 		assert.ok(projectedContextTokens([...canonical, ...sideConversationEntries(saved)], promptTokens) > 80000, "only new raw side cargo crosses the trigger");
 		const modelFaux = createFauxCore({});
-		const model = { ...modelFaux.getModel(), provider: "offline-side-compaction", id: "route" };
+		const model = { ...modelFaux.getModel(), provider: "deepseek", id: "route" };
 		const contexts: TranscriptContext[] = [];
 		modelFaux.setResponses([context => {
 			assert.equal(processed, 0, "compaction must not grade/process to estimate a result");
@@ -95,7 +97,7 @@ for (const practice of [false, true]) test(`${practice ? "plugin practice submis
 			assert.match(JSON.stringify(context.messages), /NEW_SIDE_CARGO/);
 			return fauxAssistantMessage("Review after the accepted submission.");
 		}]);
-		piModels().setProvider(createProvider({ id: model.provider, models: [model], auth: { apiKey: { name: "offline", resolve: async () => ({ auth: {} }) } },
+		piModels().setProvider(createProvider({ id: model.provider, models: [...deepseekProvider().getModels(), model], auth: { apiKey: { name: "offline", resolve: async () => ({ auth: {} }) } },
 			api: { stream: (m, context, opts) => { contexts.push(structuredClone(context)); return modelFaux.streamSimple(m, context, opts); }, streamSimple: (m, context, opts) => { contexts.push(structuredClone(context)); return modelFaux.streamSimple(m, context, opts); } } }));
 		writeSettings({ graph: { enabled: false }, compaction: { thresholdTokens: 80000 }, models: { strong: { model: { provider: model.provider, id: model.id } } } });
 		chatStore.saveSettings(chat.id, { model: { provider: model.provider, id: model.id } });
@@ -128,6 +130,7 @@ for (const practice of [false, true]) test(`${practice ? "plugin practice submis
 		}
 	} finally {
 		await compactionInFlight(chat.id);
+		piModels().setProvider(deepseekProvider());
 		if (environment === undefined) delete environmentVariables.NODE_ENV; else environmentVariables.NODE_ENV = environment;
 		global.__lhPlugins = previousHost;
 	}

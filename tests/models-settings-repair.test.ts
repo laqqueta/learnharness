@@ -4,60 +4,57 @@ import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import type { ModelsSettings, ModelSlotName } from "../src/core/settings.ts";
-import type { NativeSubscriptionSnapshot } from "../src/core/contracts/subscriptions.ts";
 
 // Every app import follows isolation. No installed credentials, ambient keys,
-// OAuth, or provider requests: subscription state comes from synthetic IPC.
+// or provider requests: Antigravity catalog state comes from synthetic offers.
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-models-repair-"));
 process.env.LH_DATA_DIR = directory;
 process.env.LH_AUTH_FILE = path.join(directory, "auth.json");
 process.env.LH_IGNORE_ENV_KEYS = "1";
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
-const originalSend = Object.getOwnPropertyDescriptor(process, "send");
-const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
-const marker = process.env.LH_DESKTOP_SERVER, secret = process.env.LH_DESKTOP_API_SECRET;
-process.env.LH_DESKTOP_SERVER = "1";
-process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
-Object.defineProperty(process, "connected", { configurable: true, value: true });
 
-const { piModels, piEngineForSpec } = await import("../src/agent/models.ts");
-const { refreshSubscriptionModels } = await import("../src/agent/subscription-bridge.ts");
+const { piEngineForSpec } = await import("../src/agent/models.ts");
+const { modelFromAntigravityOffer, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
+const { setAntigravityBinaryLookup } = await import("../src/server/antigravity-config.ts");
+const { ANTIGRAVITY_MINIMUM_VERSION } = await import("../src/core/contracts/antigravity.ts");
 const { modelCatalog, validateModelsSettings } = await import("../src/server/model-catalog.ts");
 const { resolveRoleSpec } = await import("../src/core/settings-resolution.ts");
 const { readSettings: readSettingsRecord, writeSettings: writeSettingsRecord } = await import("../src/store/settings.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
 const { clampThinkingLevel, normalizeContext } = await import("@earendil-works/pi-ai");
-const native = piModels().getModels("github-copilot")[0]!;
-const copilot = { provider: "github-copilot-subscription", id: native.id };
-const replacement = { provider: "openrouter", id: "z-ai/glm-5.3-flash" };
+const STATE_KEY = Symbol.for("lh.antigravity.catalog-state");
+const stateGlobal = globalThis as typeof globalThis & { [STATE_KEY]?: Record<string, unknown> };
+const fakeBin = path.join(directory, "fake-agy");
+fs.writeFileSync(fakeBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+const offered = modelFromAntigravityOffer({ id: "fixture-acp-model", name: "Fixture ACP Model" });
+const agy = { provider: "antigravity", id: offered.id };
+const replacement = { provider: "deepseek", id: "deepseek-flash" };
 const slots: ModelSlotName[] = ["strong", "cheap", "vision"];
-const initial: ModelsSettings = Object.fromEntries(slots.map((slot) => [slot, { model: copilot, thinkingLevel: "high" }]));
-let connected = false, revision = 0, leases = 0;
-function snapshot(): NativeSubscriptionSnapshot {
-	return {
-		statuses: [{ providerId: "github-copilot", available: true, connected, pending: false, allowBackgroundUse: true, connectionId: connected ? "fixture-connection" : null, epoch: revision, authorityRevision: revision, revision }],
-		models: { "github-copilot": connected ? [native] : [] },
-	};
+const initial: ModelsSettings = Object.fromEntries(slots.map((slot) => [slot, { model: agy, thinkingLevel: "high" }]));
+function connection(value: boolean) {
+	if (value) {
+		setAntigravityBinaryLookup(() => fakeBin);
+		setAntigravityModels([offered]);
+		stateGlobal[STATE_KEY] = {
+			binary: fakeBin,
+			checkedAt: Date.now(),
+			status: { state: "meets-minimum", version: ANTIGRAVITY_MINIMUM_VERSION, minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, modelCount: 1 },
+		};
+	} else {
+		setAntigravityModels([]);
+		delete stateGlobal[STATE_KEY];
+		setAntigravityBinaryLookup(undefined);
+	}
 }
-Object.defineProperty(process, "send", { configurable: true, value: (message: { id: string; op: string }, callback?: () => void) => {
-	if (message.op !== "snapshot") { leases++; throw new Error("No credential lease expected"); }
-	queueMicrotask(() => (process.emit as (event: string, value: unknown) => boolean)("message", { channel: "lh:subscriptions", id: message.id, op: message.op, ok: true, value: snapshot() }));
-	callback?.(); return true;
-} });
-async function connection(value: boolean) { connected = value; revision++; await refreshSubscriptionModels(); }
 async function put(body: unknown) {
 	return PUT(new Request("http://localhost/api/settings/models", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: Promise.resolve({ section: "models" }) });
 }
-beforeEach(async () => {
-	await connection(false);
+beforeEach(() => {
+	connection(false);
 	writeSettingsRecord({ version: 1, models: initial, general: { autoUpdate: false }, graph: { rendering: false } });
 });
 after(() => {
-	if (originalSend) Object.defineProperty(process, "send", originalSend); else delete process.send;
-	if (originalConnected) Object.defineProperty(process, "connected", originalConnected); else delete (process as { connected?: boolean }).connected;
-	for (const [key, value] of [["LH_DESKTOP_SERVER", marker], ["LH_DESKTOP_API_SECRET", secret]]) {
-		if (value === undefined) delete process.env[key!]; else process.env[key!] = value;
-	}
+	connection(false);
 	fs.rmSync(directory, { recursive: true, force: true });
 });
 
@@ -70,7 +67,7 @@ for (const slot of slots) test(`${slot} can be replaced while the other disconne
 	assert.deepEqual(stored.general, { autoUpdate: false });
 	assert.deepEqual(stored.graph, { rendering: false });
 	assert.deepEqual((await response.json()).settings, stored);
-	assert(!modelCatalog().models.some((model) => model.provider === copilot.provider), "saving stale pins must not make them available choices");
+	assert(!modelCatalog().models.some((model) => model.provider === agy.provider), "saving stale pins must not make them available choices");
 });
 
 test("all three slots can be repaired successively without reconnecting", async () => {
@@ -83,23 +80,22 @@ test("all three slots can be repaired successively without reconnecting", async 
 
 test("thinking preferences on unchanged disconnected models can be changed, removed, and restored", async () => {
 	for (const thinkingLevel of ["max", undefined, "minimal"] as const) {
-		const strong = { model: copilot, ...(thinkingLevel ? { thinkingLevel } : {}) };
+		const strong = { model: agy, ...(thinkingLevel ? { thinkingLevel } : {}) };
 		const response = await put({ ...initial, strong });
 		assert.equal(response.status, 200);
 		assert.deepEqual(readSettingsRecord()!.models?.strong, strong);
 	}
-	await connection(true);
-	const engine = piEngineForSpec({ ...copilot, thinkingLevel: "minimal" }, false);
-	assert.equal(engine.level, clampThinkingLevel(native, "minimal"), "reconnected runtime clamps the saved preference");
+	connection(true);
+	const engine = piEngineForSpec({ ...agy, thinkingLevel: "minimal" });
+	assert.equal(engine.level, clampThinkingLevel(offered, "minimal"), "reconnected runtime clamps the saved preference");
 	assert.equal((await put(readSettingsRecord()!.models)).status, 200);
 	assert.equal(readSettingsRecord()!.models?.strong?.thinkingLevel, engine.level, "known metadata still clamps on write");
 });
 
 test("introduced or replaced unknown models still reject, without writing any section", async () => {
 	for (const model of [
-		{ provider: copilot.provider, id: "fixture-not-in-catalog" },
-		{ provider: "xai-subscription", id: copilot.id },
-		{ provider: "fixture-unknown-provider", id: copilot.id },
+		{ provider: agy.provider, id: "fixture-not-in-catalog" },
+		{ provider: "fixture-unknown-provider", id: agy.id },
 		{ provider: replacement.provider, id: "fixture-not-in-catalog" },
 	]) {
 		const before = readSettingsRecord();
@@ -112,7 +108,7 @@ test("introduced or replaced unknown models still reject, without writing any se
 });
 
 test("a role's retired slot pin is refused until the slot is explicitly repicked", async () => {
-	const retired = { provider: "openrouter", id: "recursive/flint-v1.0:free" };
+	const retired = { provider: "deepseek", id: "deepseek-retired-v0" };
 	const saved = { strong: { model: replacement }, cheap: { model: retired } };
 	writeSettingsRecord({ version: 1, models: saved });
 
@@ -122,14 +118,14 @@ test("a role's retired slot pin is refused until the slot is explicitly repicked
 		return spec;
 	};
 	assert.equal(researcher().id, retired.id);
-	assert.throws(() => piEngineForSpec(researcher(), true), /catalog has no model/);
+	assert.throws(() => piEngineForSpec(researcher()), /catalog has no model/);
 	assert.deepEqual(readSettingsRecord()?.models, saved);
 
-	const repicked = { provider: "openrouter", id: "recursive/flint-v1.1:free" };
+	const repicked = { provider: "deepseek", id: "deepseek-v4-pro" };
 	const response = await put({ ...saved, cheap: { model: repicked } });
 	assert.equal(response.status, 200);
 	assert.deepEqual(readSettingsRecord()?.models, { ...saved, cheap: { model: repicked } });
-	const { model } = piEngineForSpec(researcher(), true);
+	const { model } = piEngineForSpec(researcher());
 	assert.deepEqual({ provider: model.provider, id: model.id }, repicked);
 });
 
@@ -154,9 +150,9 @@ test("slot removal still replaces the whole section, including clearing all slot
 
 test("unchanged model identity does not bypass body shape validation", async () => {
 	for (const body of [
-		{ ...initial, strong: { model: copilot, thinkingLevel: 7 } },
+		{ ...initial, strong: { model: agy, thinkingLevel: 7 } },
 		{ ...initial, strong: { thinkingLevel: "high" } },
-		{ ...initial, strong: { model: { provider: copilot.provider } } },
+		{ ...initial, strong: { model: { provider: agy.provider } } },
 	]) assert.equal((await put(body)).status, 400);
 	assert.deepEqual(readSettingsRecord()!.models, initial);
 });
@@ -166,23 +162,21 @@ test("standalone catalog validation stays strict without a stored section", () =
 	assert.equal(validateModelsSettings({ strong: { model: replacement } }).ok, true);
 });
 
-test("retained selections remain unavailable at runtime, with no API-key fallback or credential lease", async () => {
-	await connection(true);
-	const engine = piEngineForSpec(copilot, false);
-	await connection(false);
+test("retained selections remain unavailable at runtime, with no API-key fallback", async () => {
+	connection(true);
+	const engine = piEngineForSpec(agy);
+	connection(false);
 	assert.equal((await put({ ...initial, cheap: { model: replacement } })).status, 200);
-	assert.throws(() => piEngineForSpec(copilot, false), /catalog has no model/);
+	assert.throws(() => piEngineForSpec(agy), /catalog has no model/);
 	let requests = 0;
-	const before = leases;
-	const key = process.env.COPILOT_GITHUB_TOKEN;
-	process.env.COPILOT_GITHUB_TOKEN = "fixture-must-not-be-used";
+	const key = process.env.DEEPSEEK_API_KEY;
+	process.env.DEEPSEEK_API_KEY = "fixture-must-not-be-used";
 	try {
 		const result = await engine.streamFn(engine.model, normalizeContext({ messages: [] }), { fetch: async () => { requests++; throw new Error("Must not dispatch"); } }).result();
 		assert.equal(result.stopReason, "error");
-		assert.match(result.errorMessage ?? "", /No API-key fallback was used/);
+		assert.match(result.errorMessage ?? "", /Antigravity|ACP|raw/i);
 		assert.equal(requests, 0);
-		assert.equal(leases, before);
 	} finally {
-		if (key === undefined) delete process.env.COPILOT_GITHUB_TOKEN; else process.env.COPILOT_GITHUB_TOKEN = key;
+		if (key === undefined) delete process.env.DEEPSEEK_API_KEY; else process.env.DEEPSEEK_API_KEY = key;
 	}
 });

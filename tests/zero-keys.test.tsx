@@ -27,14 +27,13 @@ const status = (id: string, present: boolean, source: AuthKeyStatus["source"] = 
 });
 
 const PROVIDERS: ProviderKeyInfo[] = [
-	{ id: "openrouter", envVar: "OPENROUTER_API_KEY", label: "OpenRouter" },
-	{ id: "anthropic", envVar: "ANTHROPIC_API_KEY", label: "Anthropic" },
+	{ id: "deepseek", envVar: "DEEPSEEK_API_KEY", label: "DeepSeek" },
 ];
 
 describe("hasProviderKey — the zero-keys pill's truth", () => {
 	it("a present provider key (env or file) is a key", () => {
-		assert.equal(hasProviderKey([status("OPENROUTER_API_KEY", true, "env")], PROVIDERS), true);
-		assert.equal(hasProviderKey([status("ANTHROPIC_API_KEY", true, "file")], PROVIDERS), true);
+		assert.equal(hasProviderKey([status("DEEPSEEK_API_KEY", true, "env")], PROVIDERS), true);
+		assert.equal(hasProviderKey([status("DEEPSEEK_API_KEY", true, "file")], PROVIDERS), true);
 	});
 
 	it("a TOOL key alone does not count — Deepgram unlocks no models", () => {
@@ -43,7 +42,7 @@ describe("hasProviderKey — the zero-keys pill's truth", () => {
 	});
 
 	it("absent provider keys = zero keys (the pill shows)", () => {
-		assert.equal(hasProviderKey([status("OPENROUTER_API_KEY", false)], PROVIDERS), false);
+		assert.equal(hasProviderKey([status("DEEPSEEK_API_KEY", false)], PROVIDERS), false);
 		assert.equal(hasProviderKey([], PROVIDERS), false);
 	});
 });
@@ -59,53 +58,35 @@ describe("ZeroKeysPill — the composer-hoisted notice", () => {
 	});
 });
 
-describe("SetupKeysBody — stage 1's self-contained first-key screen", () => {
+describe("SetupKeysBody — stage 1's Antigravity-first + optional DeepSeek key screen", () => {
 	const base = {
 		value: "",
 		saving: false,
 		error: null,
-		menuOpen: false,
-		onToggleMenu: () => {},
-		onPick: () => {},
 		onValue: () => {},
 		onSave: () => {},
-		menuAnchor: { current: null },
 	};
 
-	it("before a pick: the provider trigger, no key input yet", () => {
-		const html = renderToStaticMarkup(
-			createElement(SetupKeysBody, { ...base, providers: PROVIDERS, provider: null }),
-		);
-		assert.ok(html.indexOf('data-testid="setup-key-provider"') < html.indexOf('data-testid="chatgpt-login"'), "API keys remain primary, ChatGPT is secondary");
-		assert.doesNotMatch(html, /chatgpt-privacy-notice|OpenAI privacy|Manage usage/);
-		assert.ok(html.includes("Choose your AI provider and paste its API key. You’ll pick your models next."));
-		assert.doesNotMatch(html, /First, add|keys unlock|—/);
-		assert.ok(html.includes('data-testid="setup-key-provider"'));
-		assert.ok(html.includes("Pick a provider…"));
-		assert.ok(!html.includes('data-testid="setup-key-input"'), "no paste field before a provider is picked");
-	});
-
-	it("after a pick: the paste input + Save join", () => {
-		const html = renderToStaticMarkup(
-			createElement(SetupKeysBody, { ...base, providers: PROVIDERS, provider: PROVIDERS[0]! }),
-		);
+	it("renders Antigravity primary installation block ahead of optional DeepSeek API key input", () => {
+		const html = renderToStaticMarkup(createElement(SetupKeysBody, base));
+		assert.ok(html.indexOf('data-testid="antigravity-status"') < html.indexOf('data-testid="setup-key-input"'), "Antigravity primary appears before DeepSeek input");
+		assert.ok(html.includes("DeepSeek API (optional)"));
 		assert.ok(html.includes('data-testid="setup-key-input"'));
 		assert.ok(html.includes('data-testid="setup-key-save"'));
 		assert.ok(html.includes("Save key"));
-		assert.ok(html.includes("OpenRouter"), "the chosen provider's label rides the trigger");
+		assert.doesNotMatch(html, /chatgpt|claude-code|Pick a provider/i);
 	});
 
 	it("a shape-gate 400 keeps its line inline — no Settings round-trip chrome", () => {
 		const html = renderToStaticMarkup(
 			createElement(SetupKeysBody, {
 				...base,
-				providers: PROVIDERS,
-				provider: PROVIDERS[0]!!,
-				error: "Expected 20+ characters",
+				value: "short",
+				error: "Expected 12+ characters",
 			}),
 		);
 		assert.ok(html.includes('data-testid="setup-key-error"'));
-		assert.ok(html.includes("Expected 20+ characters"));
+		assert.ok(html.includes("Expected 12+ characters"));
 		// the old "Open Keys settings" round-trip died with the self-contained screen
 		assert.ok(!html.includes("setup-open-keys"));
 	});

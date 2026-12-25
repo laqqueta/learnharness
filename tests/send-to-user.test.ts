@@ -90,13 +90,12 @@ describe("send_to_user model gate", () => {
 		["openrouter", "anthropic/claude-sonnet-5.5", true],
 		["amazon-bedrock", "us.anthropic.claude-opus-5-5-v1:0", true],
 		["fixture", "CLAUDE-fixture", true],
-		["claude-code", "opus", true],
-		["claude-code", "sonnet", true],
-		["claude-code", "haiku", true],
-		["claude-code", "fable", true],
-		["openrouter", "z-ai/glm-5.3-flash", false],
-		["openai", "gpt-4o-mini", false],
-		["anthropic", "opaque-alias", false],
+		["antigravity", "claude-opus-4-6", true],
+		["antigravity", "claude-sonnet-4-6", true],
+		["antigravity", "claude-haiku-4-5", true],
+		["deepseek", "deepseek-flash", false],
+		["deepseek", "deepseek-v4-pro", false],
+		["antigravity", "opaque-alias", false],
 	] as const) {
 		it(`${provider}/${id}: ${enabled ? "includes" : "omits"} teaching output, never adds it to practice`, () => {
 			const { engine } = scripted(provider, id);
@@ -413,7 +412,7 @@ describe("narration guard native flow (offline)", () => {
 		["anthropic", "claude-sonnet-5-5"],
 		["openrouter", "anthropic/claude-sonnet-5.5"],
 		["amazon-bedrock", "us.anthropic.claude-sonnet-5-5-v1:0"],
-		["claude-code", "sonnet"],
+		["fixture", "claude-sonnet-4-6"],
 	] as const) {
 		it(`${provider}: rejects undelivered narration, retries, persists errors, then stops on the delivered question`, async () => {
 			const lesson = "**Synthetic delivered lesson:** two pairs make four.";

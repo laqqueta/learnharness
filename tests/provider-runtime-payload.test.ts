@@ -1,4 +1,4 @@
-/** Real installed Pi/Google/Bedrock SDKs only; no provider stubs, keys, or generation. */
+/** Real installed Pi/DeepSeek + Antigravity runtime checks; no provider stubs, keys, or generation. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -11,14 +11,14 @@ const script = fileURLToPath(new URL("../scripts/smoke-provider-runtime.mjs", im
 const checkout = fileURLToPath(new URL("..", import.meta.url));
 const run = (payload: string) => spawnSync(process.execPath, [script, "--standalone", payload], { encoding: "utf8", timeout: 40_000 });
 
-describe("offline native Pi Google initialization gate", () => {
-	it("reaches the sentinel for Google, Google-backed OpenCode and Bedrock adapters using the real SDKs", () => {
+describe("offline native Pi DeepSeek + Antigravity initialization gate", () => {
+	it("reaches the sentinel for DeepSeek and verifies Antigravity module confinement", () => {
 		// This is an unbundled positive control, NOT proof of standalone completeness.
 		const result = run(checkout);
 		assert.equal(result.status, 0, String(result.stderr));
-		for (const provider of ["google", "opencode", "opencode-go"]) assert.ok(String(result.stdout).includes(`${provider}: native lazy Google adapter reached onPayload`));
-		assert.ok(String(result.stdout).includes("amazon-bedrock: native lazy Bedrock adapter reached onPayload"));
-		assert.match(String(result.stdout), /zero network attempts/);
+		assert.ok(String(result.stdout).includes("deepseek: openai-completions adapter reached onPayload"));
+		assert.ok(String(result.stdout).includes("DeepSeek + Antigravity standalone initialization passed"));
+		assert.match(String(result.stdout), /zero network or spawn attempts/);
 	});
 	it("rejects a missing Pi entry instead of treating any error as success", () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-provider-missing-"));

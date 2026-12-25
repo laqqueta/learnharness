@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { Type } from "typebox";
-import { createAssistantMessageEventStream, fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, fauxAssistantMessage, fauxToolCall, type Api, type Model, type TranscriptContext } from "@earendil-works/pi-ai";
+import { ANTIGRAVITY_MINIMUM_VERSION } from "../src/core/contracts/antigravity.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { SideChatThread } from "../src/core/contracts.ts";
 
@@ -17,9 +18,33 @@ process.env.LH_AUTH_FILE = path.join(scratch, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const previousPath = process.env.PATH;
 const bin = path.join(scratch, "bin"); fs.mkdirSync(bin);
-fs.writeFileSync(path.join(bin, process.platform === "win32" ? "claude.exe" : "claude"), "", { mode: 0o755 });
+const fakeBin = path.join(bin, process.platform === "win32" ? "agy.exe" : "agy");
+fs.writeFileSync(fakeBin, "", { mode: 0o755 });
 process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ""}`;
-after(() => { process.env.PATH = previousPath; fs.rmSync(scratch, { recursive: true, force: true }); });
+const { setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
+const { setAntigravityBinaryLookup } = await import("../src/server/antigravity-config.ts");
+const STATE_KEY = Symbol.for("lh.antigravity.catalog-state");
+const stateGlobal = globalThis as typeof globalThis & { [STATE_KEY]?: Record<string, unknown> };
+const fixtureAgModel: Model<Api> = {
+	id: "opus",
+	name: "Opus Fixture",
+	api: "antigravity-acp" as Api,
+	provider: "antigravity",
+	baseUrl: "http://127.0.0.1",
+	reasoning: true,
+	input: ["text"],
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	contextWindow: 1_000_000,
+	maxTokens: 65_536,
+};
+setAntigravityBinaryLookup(() => fakeBin);
+setAntigravityModels([fixtureAgModel]);
+stateGlobal[STATE_KEY] = {
+	binary: fakeBin,
+	checkedAt: Date.now(),
+	status: { state: "meets-minimum", version: ANTIGRAVITY_MINIMUM_VERSION, minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, modelCount: 1 },
+};
+after(() => { setAntigravityModels([]); delete stateGlobal[STATE_KEY]; setAntigravityBinaryLookup(undefined); process.env.PATH = previousPath; fs.rmSync(scratch, { recursive: true, force: true }); });
 const { chatStore } = await import("../src/store/chats.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
@@ -32,7 +57,7 @@ const { sideConversationEntries } = await import("../src/core/side-chat.ts");
 const { estimateContextTokens, compactionCutIndex } = await import("../src/core/compaction.ts");
 const { SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget } = await import("../src/server/side-context-budget.ts");
 
-const model = { provider: "claude-code", api: "claude-code-cli", model: "opus" };
+const model = { provider: "antigravity", api: "antigravity-acp", model: "opus" };
 const at = "2026-11-10T15:55:00Z";
 const args = { type: "check", question: "Synthetic check?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Synthetic explanation" };
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -63,10 +88,10 @@ describe("Antigravity native context budget", () => {
 describe("session CLI window × raw side delivery", () => {
 	for (const scenario of ["initial", "internal", "first-steer", "internal-steer", "first-steer-overflow", "internal-steer-overflow", "retry-local", "retry-real-error", "fresh-missing", "internal-fresh-missing", "wrong-model", "reserve-overflow"] as const) {
 		it(scenario, async () => {
-			writeSettings({ claudeCode: { enabled: true }, compaction: { thresholdTokens: 45_000 }, graph: { enabled: false } });
-			assert.equal(catalogContextLimits().has("claude-code:opus"), false, "the CLI catalog placeholder must remain excluded");
+			writeSettings({ compaction: { thresholdTokens: 45_000 }, graph: { enabled: false } });
+			assert.equal(catalogContextLimits().has("antigravity:opus"), false, "the CLI catalog placeholder must remain excluded");
 			const chat = chatStore.createChat("Synthetic CLI side budget");
-			chatStore.saveSettings(chat.id, { model: { provider: "claude-code", id: "opus" } });
+			chatStore.saveSettings(chat.id, { model: { provider: "antigravity", id: "opus" } });
 			const internal = scenario.startsWith("internal"), steered = scenario.includes("steer"), retry = scenario.startsWith("retry");
 			const overflow = scenario.endsWith("overflow");
 			const report = steered && overflow ? 80_000 : scenario === "reserve-overflow" ? 73_000 : 1_000_000;
@@ -93,11 +118,12 @@ describe("session CLI window × raw side delivery", () => {
 			let reads = 0; let agent: ReturnType<typeof createTeacherAgent>;
 			const response = await handleChatRequest(new Request("http://synthetic.test/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ chatId: chat.id, input: retry ? { type: "retry" } : { type: "answer", toolCallId: "check", answer: answer() } }) }), (opts) => {
+				assert.equal(opts.engine!.model.provider, "antigravity");
 				assert.equal(opts.engine!.model.id, "opus");
 				agent = createTeacherAgent(undefined, { ...opts, tools: { offline_read: { name: "offline_read", label: "Synthetic read", description: "Synthetic tool", parameters: Type.Object({}), execute: async () => {
 					reads++; chatStore.updateSideChats(chat.id, () => threads); if (steered) agent.steer(learner);
 					return { content: [{ type: "text", text: "Completed tool work" }], details: {} };
-				} } }, engine: { ...opts.engine!, streamFn: (_model, context) => {
+				} } }, engine: { ...opts.engine!, model: { ...opts.engine!.model, provider: "synthetic-cli-budget-loop" }, streamFn: (_model, context) => {
 					contexts.push(structuredClone(context)); const stream = createAssistantMessageEventStream();
 					const first = internal && contexts.length === 1;
 					const message = { ...(first ? fauxAssistantMessage([fauxToolCall("offline_read", {}, { id: "read" })], { stopReason: "toolUse" }) : fauxAssistantMessage("Synthetic continuation")),

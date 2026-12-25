@@ -20,12 +20,12 @@ const { PUT: putSettings } = await import("../app/api/settings/[section]/route.t
 const { GET: getSettings } = await import("../app/api/settings/route.ts");
 const { SETTINGS_FILE } = await import("../config.ts");
 
+const base = "http://localhost:8000/v1";
 const defaults: Required<DictationSettings> = {
-	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo",
+	engine: "custom", language: "en", customBaseUrl: base, customModel: "whisper",
 };
 const pcm = new Uint8Array([0, 0, 1, 128, 255, 127]);
-const fakeKeys = { OPENAI_API_KEY: "fake-openai", GROQ_API_KEY: "fake-groq", unknown: { preserve: true } };
-const base = "http://localhost:8000/v1";
+const fakeKeys = { DEEPSEEK_API_KEY: "fake-deepseek", unknown: { preserve: true } };
 const custom = { ...defaults, engine: "custom", customBaseUrl: base, customModel: "whisper" } as const;
 
 beforeEach(() => {
@@ -95,41 +95,39 @@ test("unreadable settings cannot fall back to a legacy Deepgram key", async (t) 
 	assert.equal(body.settings, null);
 });
 
-for (const engine of ["openai", "groq", "custom"] as const) {
-	test(`${engine} receives one WAV multipart request with correct model/language and own credential`, async () => {
-		const config = { ...defaults, ...(engine === "custom" ? custom : {}), engine, language: "pt-BR", groqModel: "whisper-large-v3" } as const;
-		writeSettings({ version: 1, dictation: config });
-		if (engine === "custom") assert.equal((await mutation("PUT", { baseUrl: base, key: "fake-custom" })).status, 200);
-		let calls = 0;
-		const result = await batchTranscriptionPost(recording(config), engine, deps(async (url, init) => {
-			calls++;
-			assert.equal(String(url), engine === "openai" ? "https://api.openai.com/v1/audio/transcriptions" : engine === "groq" ? "https://api.groq.com/openai/v1/audio/transcriptions" : `${base}/audio/transcriptions`);
-			assert.equal(init?.redirect, "error");
-			assert.equal(init?.method, "POST");
-			assert.equal(new Headers(init?.headers).get("authorization"), `Bearer fake-${engine}`);
-			const form = init?.body as FormData;
-			assert.equal(form.get("model"), engine === "openai" ? "gpt-transcribe" : engine === "groq" ? "whisper-large-v3" : "whisper");
-			assert.equal(form.get("language"), "pt");
-			assert.equal(form.get("response_format"), "json");
-			const file = form.get("file") as File;
-			assert.equal(file.type, "audio/wav");
-			const wav = Buffer.from(await file.arrayBuffer());
-			assert.equal(wav.toString("ascii", 0, 4), "RIFF");
-			assert.equal(wav.readUInt32LE(4), 36 + pcm.length);
-			assert.equal(wav.toString("ascii", 8, 16), "WAVEfmt ");
-			assert.equal(wav.readUInt16LE(20), 1);
-			assert.equal(wav.readUInt16LE(22), 1);
-			assert.equal(wav.readUInt32LE(24), 16000);
-			assert.equal(wav.readUInt16LE(34), 16);
-			assert.equal(wav.readUInt32LE(40), pcm.length);
-			assert.deepEqual(wav.subarray(44), Buffer.from(pcm));
-			return Response.json({ text: "Olá" });
-		}));
-		assert.equal(calls, 1);
-		assert.equal(result.status, 200);
-		assert.deepEqual(await result.json(), { text: "Olá" });
-	});
-}
+test("custom receives one WAV multipart request with correct model/language and own credential", async () => {
+	const config = { ...custom, language: "pt-BR" } as const;
+	writeSettings({ version: 1, dictation: config });
+	assert.equal((await mutation("PUT", { baseUrl: base, key: "fake-custom" })).status, 200);
+	let calls = 0;
+	const result = await batchTranscriptionPost(recording(config), "custom", deps(async (url, init) => {
+		calls++;
+		assert.equal(String(url), `${base}/audio/transcriptions`);
+		assert.equal(init?.redirect, "error");
+		assert.equal(init?.method, "POST");
+		assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fake-custom");
+		const form = init?.body as FormData;
+		assert.equal(form.get("model"), "whisper");
+		assert.equal(form.get("language"), "pt");
+		assert.equal(form.get("response_format"), "json");
+		const file = form.get("file") as File;
+		assert.equal(file.type, "audio/wav");
+		const wav = Buffer.from(await file.arrayBuffer());
+		assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+		assert.equal(wav.readUInt32LE(4), 36 + pcm.length);
+		assert.equal(wav.toString("ascii", 8, 16), "WAVEfmt ");
+		assert.equal(wav.readUInt16LE(20), 1);
+		assert.equal(wav.readUInt16LE(22), 1);
+		assert.equal(wav.readUInt32LE(24), 16000);
+		assert.equal(wav.readUInt16LE(34), 16);
+		assert.equal(wav.readUInt32LE(40), pcm.length);
+		assert.deepEqual(wav.subarray(44), Buffer.from(pcm));
+		return Response.json({ text: "Olá" });
+	}));
+	assert.equal(calls, 1);
+	assert.equal(result.status, 200);
+	assert.deepEqual(await result.json(), { text: "Olá" });
+});
 
 test("keyless custom and multilingual omit authorization and language; other cloud keys cannot substitute", async () => {
 	const config = { ...custom, language: "multi" } as const;
@@ -147,18 +145,18 @@ test("keyless custom and multilingual omit authorization and language; other clo
 });
 
 test("a saved Chinese regional preference is sent only as the generic batch language hint", async () => {
-	const config = { ...defaults, language: "zh-HK" } as const;
+	const config = { ...custom, language: "zh-HK" } as const;
 	writeSettings({ version: 1, dictation: config });
-	const res = await batchTranscriptionPost(recording(config), "openai", deps(async (_url, init) => {
+	const res = await batchTranscriptionPost(recording(config), "custom", deps(async (_url, init) => {
 		assert.equal((init?.body as FormData).get("language"), "zh");
 		return Response.json({ text: "文字" });
 	}));
 	assert.equal(res.status, 200);
 });
 
-test("Parakeet receives unchanged PCM and ignores unrelated language/model settings", async () => {
+test("Parakeet receives unchanged PCM and ignores unrelated language settings", async () => {
 	const config = { ...defaults, engine: "parakeet" } as const;
-	writeSettings({ version: 1, dictation: { ...config, language: "fr", groqModel: "whisper-large-v3" } });
+	writeSettings({ version: 1, dictation: { ...config, language: "fr" } });
 	const res = await batchTranscriptionPost(recording(config), "parakeet", {
 		fetchFn: never,
 		local: async (audio, signal) => {
@@ -171,10 +169,13 @@ test("Parakeet receives unchanged PCM and ignores unrelated language/model setti
 });
 
 test("reject mismatched engine, malformed settings, changed relevant config, and unsupported engine before transport", async () => {
-	assert.equal((await batchTranscriptionPost(recording(), "groq", deps())).status, 400);
+	assert.equal((await batchTranscriptionPost(recording(), "parakeet", deps())).status, 400);
 	assert.equal((await batchTranscriptionPost(recording(), "deepgram", deps())).status, 404);
-	assert.equal((await batchTranscriptionPost(recording(defaults, { headers: { "x-dictation-config": "%" } }), "openai", deps())).status, 400);
-	assert.equal((await batchTranscriptionPost(recording({ ...defaults, language: "fr" }), "openai", deps())).status, 409);
+	assert.equal((await batchTranscriptionPost(recording(), "openai", deps())).status, 404);
+	assert.equal((await batchTranscriptionPost(recording(), "groq", deps())).status, 404);
+	assert.equal((await batchTranscriptionPost(recording(defaults, { headers: { "x-dictation-config": "%" } }), "custom", deps())).status, 400);
+	assert.equal((await batchTranscriptionPost(recording({ ...defaults, language: "fr" }), "custom", deps())).status, 409);
+	writeSettings({ version: 1, dictation: { ...defaults, engine: "parakeet" } });
 	assert.equal((await batchTranscriptionPost(recording(custom), "custom", deps())).status, 409);
 	writeSettings({ version: 1, dictation: custom });
 	assert.equal((await batchTranscriptionPost(recording({ ...custom, customBaseUrl: `${base}/other` }), "custom", deps())).status, 409);
@@ -194,104 +195,38 @@ test("recheck endpoint after streaming upload, not just at admission", async () 
 
 test("reject empty, odd, oversized, or non-PCM bodies; stream cap works without Content-Length", async () => {
 	for (const body of [new Uint8Array(), new Uint8Array(1)]) {
-		assert.equal((await batchTranscriptionPost(recording(defaults, { body }), "openai", deps())).status, 400);
+		assert.equal((await batchTranscriptionPost(recording(defaults, { body }), "custom", deps())).status, 400);
 	}
-	assert.equal((await batchTranscriptionPost(recording(defaults, { headers: { "content-type": "audio/wav" } }), "openai", deps())).status, 415);
-	assert.equal((await batchTranscriptionPost(recording(defaults, { headers: { "content-length": String(DICTATION_MAX_PCM_BYTES + 2) } }), "openai", deps())).status, 413);
+	assert.equal((await batchTranscriptionPost(recording(defaults, { headers: { "content-type": "audio/wav" } }), "custom", deps())).status, 415);
+	assert.equal((await batchTranscriptionPost(recording(defaults, { headers: { "content-length": String(DICTATION_MAX_PCM_BYTES + 2) } }), "custom", deps())).status, 413);
 	let cancelled = false;
 	const body = new ReadableStream<Uint8Array>({
 		pull(controller) { controller.enqueue(new Uint8Array(DICTATION_MAX_PCM_BYTES + 2)); },
 		cancel() { cancelled = true; },
 	});
-	assert.equal((await batchTranscriptionPost(recording(defaults, { body, duplex: "half" } as RequestInit), "openai", deps())).status, 413);
+	assert.equal((await batchTranscriptionPost(recording(defaults, { body, duplex: "half" } as RequestInit), "custom", deps())).status, 413);
 	assert.equal(cancelled, true);
 });
 
-test("missing cloud key fails closed; malformed, oversized and upstream rejected responses never expose raw error", async () => {
-	fs.writeFileSync(authFile, "{}");
-	assert.equal((await batchTranscriptionPost(recording(), "openai", deps())).status, 503);
-	fs.writeFileSync(authFile, JSON.stringify(fakeKeys));
+test("malformed, oversized and upstream rejected responses never expose raw error", async () => {
 	for (const response of [Response.json({ text: 42 }), new Response("sensitive upstream credential", { status: 401 }), new Response("x".repeat(1024 * 1024 + 1))]) {
-		const res = await batchTranscriptionPost(recording(), "openai", deps(async () => response));
+		const res = await batchTranscriptionPost(recording(), "custom", deps(async () => response));
 		assert.equal(res.status, 502);
 		assert.doesNotMatch(await res.text(), /sensitive upstream credential/);
 	}
 });
 
-test("OpenAI failures distinguish billing, spend, rate limits and model access without exposing upstream details", async () => {
-	const cases = [
-		{ status: 429, code: "credit_balance_exhausted", type: "insufficient_quota", expected: /credits exhausted/ },
-		{ status: 429, code: "organization_spend_limit_exceeded", type: "insufficient_quota", expected: /organization API spend limit/ },
-		{ status: 429, code: "project_spend_limit_exceeded", type: "insufficient_quota", expected: /project API spend limit/ },
-		{ status: 429, code: "api_key_spend_limit_exceeded", type: "insufficient_quota", expected: /API key spend limit/ },
-		{ status: 429, code: "organization_usage_limit_exceeded", type: "insufficient_quota", expected: /approved API usage limit/ },
-		{ status: 429, code: "insufficient_quota", expected: /quota exhausted/ },
-		{ status: 429, type: "insufficient_quota", expected: /quota exhausted/ },
-		{ status: 429, code: "rate_limit_exceeded", expected: /rate limit reached/ },
-		{ status: 429, code: "slow_down", type: "rate_limit_error", expected: /Wait before recording again/ },
-		{ status: 429, type: "rate_limit_error", expected: /rate limit reached/ },
-		{ status: 404, code: "model_not_found", expected: /model is unavailable.*gpt-transcribe/ },
-	];
-	for (const { status, code, type, expected } of cases) {
-		let calls = 0;
-		const res = await batchTranscriptionPost(recording(), "openai", deps(async () => {
-			calls++;
-			return Response.json({ error: { code, type, message: "private account and credential details" } }, { status });
-		}));
-		assert.equal(res.status, 502);
-		assert.equal(calls, 1); // diagnostic only; no retry or alternate model
-		const { message } = await res.json();
-		assert.match(message, expected);
-		assert.match(message, new RegExp(String(status)));
-		assert.doesNotMatch(message, /private account and credential details/);
-	}
-});
-
-test("unknown or malformed 429 diagnostics retain helpful generic guidance; oversized streams are cancelled", async () => {
-	let cancelled = false;
-	const stream = new ReadableStream<Uint8Array>({
-		pull(controller) { controller.enqueue(new Uint8Array(16 * 1024 + 1)); },
-		cancel() { cancelled = true; },
-	});
-	for (const upstream of [
-		Response.json({ error: { code: "private unknown code", type: "unknown", message: "private message" } }, { status: 429 }),
-		new Response("private malformed diagnostic", { status: 429 }),
-		new Response(stream, { status: 429 }),
-	]) {
-		const res = await batchTranscriptionPost(recording(), "openai", deps(async () => upstream));
-		assert.equal(res.status, 502);
-		const { message } = await res.json();
-		assert.match(message, /429.*credits.*rate limits.*free API tier is not supported/);
-		assert.doesNotMatch(message, /private/);
-	}
-	assert.equal(cancelled, true);
-});
-
-test("cancelling while reading OpenAI diagnostic preserves cancellation instead of a transcription failure", async () => {
-	const controller = new AbortController();
-	let cancelled = false;
-	const res = await batchTranscriptionPost(recording(defaults, { signal: controller.signal }), "openai", deps(async () => {
-		const body = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
-		setTimeout(() => controller.abort(), 0);
-		return new Response(body, { status: 429 });
-	}));
-	assert.equal(res.status, 499);
-	assert.equal(cancelled, true);
-});
-
-test("OpenAI diagnostic parsing does not change Groq or custom server error behavior", async () => {
-	for (const config of [{ ...defaults, engine: "groq" } as const, custom]) {
-		writeSettings({ version: 1, dictation: config });
-		const res = await batchTranscriptionPost(recording(config), config.engine, deps(async () => Response.json({ error: { code: "credit_balance_exhausted" } }, { status: 429 })));
-		assert.equal(res.status, 502);
-		assert.deepEqual(await res.json(), { message: `${config.engine === "groq" ? "Groq" : "Custom transcription server"} transcription failed (429).` });
-	}
+test("custom server error behavior returns sanitized 502 message", async () => {
+	writeSettings({ version: 1, dictation: custom });
+	const res = await batchTranscriptionPost(recording(custom), "custom", deps(async () => Response.json({ error: { code: "credit_balance_exhausted" } }, { status: 429 })));
+	assert.equal(res.status, 502);
+	assert.deepEqual(await res.json(), { message: "Custom transcription server transcription failed (429)." });
 });
 
 test("cancellation interrupts blocked response body and never returns a transcript", async () => {
 	const controller = new AbortController();
 	let cancelled = false;
-	const res = await batchTranscriptionPost(recording(defaults, { signal: controller.signal }), "openai", deps(async () => {
+	const res = await batchTranscriptionPost(recording(defaults, { signal: controller.signal }), "custom", deps(async () => {
 		const body = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
 		setTimeout(() => controller.abort(), 0);
 		return new Response(body);
@@ -306,7 +241,7 @@ test("custom key is bound, hidden from generic inventory, and permanently cleare
 	const put = await mutation("PUT", { baseUrl: `${base}/`, key: "secret" });
 	assert.deepEqual(await put.json(), { keyPresent: true });
 	assert.deepEqual(await getKey().json(), { keyPresent: true });
-	assert.deepEqual(authStore.authVars(), { OPENAI_API_KEY: "fake-openai", GROQ_API_KEY: "fake-groq" });
+	assert.deepEqual(authStore.authVars(), { DEEPSEEK_API_KEY: "fake-deepseek" });
 	assert.equal((fs.statSync(authFile).mode & 0o777), 0o600);
 	assert.deepEqual(JSON.parse(fs.readFileSync(authFile, "utf8")).unknown, { preserve: true });
 	for (const url of [`${base}/other`, base]) {

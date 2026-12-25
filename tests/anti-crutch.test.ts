@@ -116,21 +116,21 @@ describe("T11 — Anti-Crutch Input Gate (REQ-022, EV-01)", () => {
 	});
 
 	it("P0 cross-slice regression: multi-turn Practice settle updates both Mastery Ledger and Supervisor FSM rung from full persisted transcript", async () => {
-		const prevKey = process.env.OPENROUTER_API_KEY;
-		process.env.OPENROUTER_API_KEY ??= "test-key-presence-gate";
+		const prevKey = process.env.DEEPSEEK_API_KEY;
+		process.env.DEEPSEEK_API_KEY ??= "test-key-presence-gate";
 		writeSettingsRecord({
 			version: 1,
 			models: {
-				strong: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
-				medium: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
-				weak: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
+				strong: { provider: "deepseek", id: "deepseek-flash" },
+				medium: { provider: "deepseek", id: "deepseek-flash" },
+				weak: { provider: "deepseek", id: "deepseek-flash" },
 			},
 		});
 		try {
 		const chat = createChat("Multi-turn practice reconciliation", "practice");
 		stores.chatStore.saveSettings(chat.id, {
 			adhdMode: true,
-			model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
+			model: { provider: "deepseek", id: "deepseek-flash" },
 		});
 		// Turn 1 persisted earlier: problem pose targeting n_multi_1
 		stores.chatStore.saveMessages(chat.id, [
@@ -238,8 +238,8 @@ describe("T11 — Anti-Crutch Input Gate (REQ-022, EV-01)", () => {
 		assert.equal(sup.consecutiveMisses, 1);
 		assert.notEqual(sup.currentRung, "H0", "Supervisor FSM must advance past H0 after a missed attempt");
 		} finally {
-			if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY;
-			else process.env.OPENROUTER_API_KEY = prevKey;
+			if (prevKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+			else process.env.DEEPSEEK_API_KEY = prevKey;
 		}
 	});
 });

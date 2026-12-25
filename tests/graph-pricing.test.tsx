@@ -3,13 +3,23 @@ import React from "react";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
+import { createFauxCore, createProvider } from "@earendil-works/pi-ai";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { piModels } from "../src/agent/models.ts";
 import { GraphCostControl } from "../components/graph-view.tsx";
 import { graphCostSummary } from "../src/core/cost-summary.ts";
 import { callCost } from "../src/server/pricing.ts";
 import type { CallUsage, ExtractionRunUsage } from "../src/core/contracts.ts";
 
+const base = deepseekProvider();
+const template = base.getModels()[0]!;
+const faux = createFauxCore({});
+const cacheWriteModel = { ...template, id: "graph-cache-write-fixture", cost: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 } };
+piModels().setProvider(createProvider({ id: "deepseek", models: [...base.getModels(), cacheWriteModel], api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
+test.after(() => piModels().setProvider(deepseekProvider()));
+
 const usage = (over: Partial<CallUsage> = {}): CallUsage => ({ inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 20_000, reasoningTokens: 0, ...over });
-const run = (steps: CallUsage[], model = "anthropic:claude-haiku-4-5", at = 1): ExtractionRunUsage => ({ startedAt: at, at: "fixture", durationMs: 1, stages: { extractor: { model, steps }, auditor: { model, steps } } });
+const run = (steps: CallUsage[], model = "deepseek:graph-cache-write-fixture", at = 1): ExtractionRunUsage => ({ startedAt: at, at: "fixture", durationMs: 1, stages: { extractor: { model, steps }, auditor: { model, steps } } });
 const summary = (runs: ExtractionRunUsage[]) => graphCostSummary({ chats: [{ title: "fixture", extractions: runs }], sources: [] }, callCost);
 const headline = (runs: ExtractionRunUsage[]) => renderToStaticMarkup(<GraphCostControl costs={summary(runs)} />);
 
@@ -24,7 +34,7 @@ test("wholly unpriced historical graph costs render unknown, not known-zero doll
 	assert.doesNotMatch(html, /\$0\.00/);
 });
 
-test("known zero, mixed priced/unknown, and subscription headline semantics stay distinct", () => {
+test("known zero, mixed priced/unknown, and unpriced native headline semantics stay distinct", () => {
 	const zero = run([usage({ inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0 })]);
 	assert.match(headline([zero]), />\$0\.00<\/button>/, "known zero is not unknown");
 	const priced = run([usage({ cacheWrite1hTokens: 0 })]);
@@ -33,9 +43,9 @@ test("known zero, mixed priced/unknown, and subscription headline semantics stay
 	assert.equal(mixed.unpricedRuns, 1);
 	assert.ok(mixed.totalDollars > 0);
 	assert.match(headline([priced, historical]), new RegExp(`>\\$${mixed.totalDollars.toFixed(2).replace(".", "\\.")}<\\/button>`));
-	const plan = run([usage()], "chatgpt:fixture");
-	assert.match(headline([plan]), />ChatGPT<\/button>/);
-	assert.match(headline([plan, zero]), />\$0\.00 \+ ChatGPT<\/button>/);
+	const nativeRun = run([usage()], "antigravity:fixture");
+	assert.match(headline([nativeRun]), />—<\/button>/);
+	assert.match(headline([nativeRun, zero]), />\$0\.00<\/button>/);
 });
 
 test("graph stage and recent-run aggregates preserve known one-hour cache writes", () => {

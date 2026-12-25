@@ -3,16 +3,18 @@ import React, { act } from "react";
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { createRoot, type Root } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { SetupDialog } from "../components/setup-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
+import { ANTIGRAVITY_MINIMUM_VERSION } from "../src/core/contracts/antigravity.ts";
 import type { ModelCatalogEntry } from "../src/core/contracts/models.ts";
 
 // As in render-update-banner: mount real React handlers against an isolated
 // DOM. Fetch is wholly stubbed; no key, settings, or session writes can escape.
 const dom = parseHTML("<html><body></body></html>");
+Object.assign(dom.document, { oninput: null });
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.document,
@@ -20,6 +22,7 @@ Object.assign(globalThis, {
 	HTMLElement: dom.window.HTMLElement,
 	HTMLInputElement: dom.window.HTMLInputElement,
 	HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
+	Event: dom.window.Event,
 	CustomEvent: dom.window.CustomEvent,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
@@ -27,9 +30,10 @@ Object.assign(globalThis, {
 });
 installModalDom(dom);
 dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+const { createRoot } = await import("react-dom/client");
 
 const originalFetch = globalThis.fetch;
-const provider = { id: "openrouter", envVar: "OPENROUTER_API_KEY", label: "OpenRouter" };
+const provider = { id: "deepseek", envVar: "DEEPSEEK_API_KEY", label: "DeepSeek" };
 const model: ModelCatalogEntry = {
 	id: "fixture-text",
 	name: "Fixture text",
@@ -52,6 +56,7 @@ async function mount({ keyed = false, catalogFails = false } = {}) {
 	globalThis.fetch = async (input, init) => {
 		assert.equal(init?.method ?? "GET", "GET", "interaction tests must not write data");
 		const path = new URL(String(input), "http://localhost").pathname;
+		if (path === "/api/antigravity") return Response.json({ state: "not-found", version: null, minimumVersion: ANTIGRAVITY_MINIMUM_VERSION });
 		if (path === "/api/keys") return Response.json({ providers: [provider], keys: [] });
 		assert.equal(path, "/api/models");
 		if (catalogFails) throw new Error("fixture catalog failure");
@@ -107,33 +112,32 @@ afterEach(async () => {
 });
 
 describe("setup polish interactions", () => {
-	it("provider dropdown closes on a click elsewhere inside the dialog without closing setup", async () => {
+	it("Stage 1 renders Antigravity status and inline DeepSeek key input without retired provider dropdown", async () => {
 		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
-		assert.ok(document.querySelector('[data-testid="setup-key-provider-menu"]'));
-		await click(element('[data-testid="setup-dialog"] h2'));
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
-		assert.ok(document.querySelector('[data-testid="setup-dialog"]'));
+		assert.ok(element('[data-testid="antigravity-installation"]'));
+		assert.equal(document.querySelector('[data-testid="setup-key-provider"]'), null);
+		const input = element('[data-testid="setup-key-input"]') as HTMLInputElement;
+		const save = element('[data-testid="setup-key-save"]') as HTMLButtonElement;
+		assert.equal(save.disabled, true);
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, "sk-deepseek-test-key-012345");
+			input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+		});
+		assert.equal(save.disabled, false);
 		assert.equal(closed, 0);
 	});
 
-	it("provider trigger still toggles and picking an option still opens the key field", async () => {
+	it("Escape closes Stage 1 setup directly and closes an open Stage 2 dropdown before setup", async () => {
 		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
-		await click(element('[data-testid="setup-key-provider"]'));
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
-		await click(element('[data-testid="setup-key-provider"]'));
-		await click(element('[data-testid="provider-option-openrouter"]'));
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
-		assert.ok(document.querySelector('[data-testid="setup-key-input"]'));
-		assert.equal(closed, 0);
-	});
-
-	it("Escape closes the provider dropdown first, then setup on the next press", async () => {
-		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
 		await escape();
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
+		assert.equal(closed, 1);
+		assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null);
+
+		await mount({ keyed: true });
+		await click(element('[data-testid="setup-trigger-strong"]'));
+		assert.ok(document.querySelector('[data-testid="setup-menu-strong"]'));
+		await escape();
+		assert.equal(document.querySelector('[data-testid="setup-menu-strong"]'), null);
 		assert.ok(document.querySelector('[data-testid="setup-dialog"]'));
 		assert.equal(closed, 0);
 		await escape();
@@ -141,13 +145,14 @@ describe("setup polish interactions", () => {
 		assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null);
 	});
 
-	it("a genuine backdrop click closes setup and its open dropdown", async () => {
-		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
+	it("a genuine backdrop click closes setup and any open dropdown", async () => {
+		await mount({ keyed: true });
+		await click(element('[data-testid="setup-trigger-strong"]'));
+		assert.ok(document.querySelector('[data-testid="setup-menu-strong"]'));
 		await click(element('[data-testid="setup-backdrop"]'));
 		assert.equal(closed, 1);
 		assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null);
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
+		assert.equal(document.querySelector('[data-testid="setup-menu-strong"]'), null);
 	});
 
 	it("inside press followed by backdrop release and ancestor click does not dismiss setup", async () => {

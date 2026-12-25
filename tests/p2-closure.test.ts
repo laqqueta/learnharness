@@ -357,14 +357,14 @@ describe("P2 Closure — Adversarial Negative & Distinguishing Fixtures (5/5)", 
 	});
 
 	it("P2 #4: learner steers enforce 409 synthesis_locked & 422 anti-crutch while server-originated job/probe wakes remain exempt", async () => {
-		const prevKey = process.env.OPENROUTER_API_KEY;
-		process.env.OPENROUTER_API_KEY ??= "test-key-p2-steer";
+		const prevKey = process.env.DEEPSEEK_API_KEY;
+		process.env.DEEPSEEK_API_KEY ??= "test-key-p2-steer";
 		writeSettingsRecord({
 			version: 1,
 			models: {
-				strong: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
-				medium: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
-				weak: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
+				strong: { model: { provider: "deepseek", id: "deepseek-flash" } },
+				cheap: { model: { provider: "deepseek", id: "deepseek-flash" } },
+				vision: { model: { provider: "deepseek", id: "deepseek-flash" } },
 			},
 		});
 
@@ -372,7 +372,7 @@ describe("P2 Closure — Adversarial Negative & Distinguishing Fixtures (5/5)", 
 			const steered: AgentMessage[] = [];
 			const agent = {
 				state: {
-					model: { provider: "openrouter", id: "z-ai/glm-5.3-flash", input: ["text"] },
+					model: { provider: "deepseek", id: "deepseek-flash", input: ["text"] },
 					messages: [] as AgentMessage[],
 				},
 				steer(msg: AgentMessage) {
@@ -398,7 +398,7 @@ describe("P2 Closure — Adversarial Negative & Distinguishing Fixtures (5/5)", 
 			const lockedChat = createChat("Steer synthesis locked");
 			stores.chatStore.saveSettings(lockedChat.id, {
 				adhdMode: true,
-				model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
+				model: { provider: "deepseek", id: "deepseek-flash" },
 			});
 			writeExpiredMission(lockedChat.id);
 			const lockedLive = makeLiveAgent();
@@ -423,7 +423,7 @@ describe("P2 Closure — Adversarial Negative & Distinguishing Fixtures (5/5)", 
 			const traceChat = createChat("Steer anti-crutch");
 			stores.chatStore.saveSettings(traceChat.id, {
 				adhdMode: true,
-				model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
+				model: { provider: "deepseek", id: "deepseek-flash" },
 			});
 			stores.chatStore.saveMessages(traceChat.id, [
 				{
@@ -543,7 +543,7 @@ describe("P2 Closure — Adversarial Negative & Distinguishing Fixtures (5/5)", 
 			const wakeChat = createChat("Server wake exemption");
 			stores.chatStore.saveSettings(wakeChat.id, {
 				adhdMode: true,
-				model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
+				model: { provider: "deepseek", id: "deepseek-flash" },
 			});
 			stores.chatStore.saveMessages(wakeChat.id, [
 				{ id: "u_wake_trace", role: "user", content: [{ type: "text", text: RAW_NPE_TRACE }], timestamp: 1000 },
@@ -559,7 +559,7 @@ describe("P2 Closure — Adversarial Negative & Distinguishing Fixtures (5/5)", 
 				const res = await handleChatInput(cid, input, (opts) => {
 					const listeners: Array<(e: unknown) => void> = [];
 					const state = {
-						model: { provider: "openrouter", id: "z-ai/glm-5.3-flash", input: ["text"] },
+						model: { provider: "deepseek", id: "deepseek-flash", input: ["text"] },
 						messages: [...(opts.messages ?? [])],
 					};
 					return {
@@ -626,7 +626,7 @@ describe("P2 Closure — Adversarial Negative & Distinguishing Fixtures (5/5)", 
 					(opts) => {
 						const listeners: Array<(e: unknown) => void> = [];
 						const state = {
-							model: { provider: "openrouter", id: "z-ai/glm-5.3-flash", input: ["text"] },
+							model: { provider: "deepseek", id: "deepseek-flash", input: ["text"] },
 							messages: [...(opts.messages ?? [])],
 						};
 						return {
@@ -667,8 +667,8 @@ describe("P2 Closure — Adversarial Negative & Distinguishing Fixtures (5/5)", 
 				});
 			}
 		} finally {
-			if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY;
-			else process.env.OPENROUTER_API_KEY = prevKey;
+			if (prevKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+			else process.env.DEEPSEEK_API_KEY = prevKey;
 		}
 	});
 

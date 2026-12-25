@@ -90,7 +90,7 @@ describe("activity dock pure layer", () => {
 	it("uses the server's Pi price projection; absent pricing is null, never zero", () => {
 		const priced = job({
 			usage: {
-				model: "openrouter:z-ai/glm-5.3-flash",
+				model: "deepseek:deepseek-flash",
 				inputTokens: 10_000,
 				outputTokens: 1000,
 				cacheReadTokens: 5000,
@@ -101,8 +101,8 @@ describe("activity dock pure layer", () => {
 		});
 		const blob = toBlobs({ jobs: [priced], extractions: [] })[0]!;
 		// Pi-normalized fresh input is priced directly, never reduced by reads.
-		// pi-ai 1.10.0 glm-5.3-flash: 0.105/0.34/0.02 per 1M → 0.00105 + 0.00034 + 0.00010 = 0.00149
-		assert.equal(blob.cost, 0.00149);
+		// deepseek-flash: 0.3/1.2/0.006 per 1M → 0.003 + 0.0012 + 0.00003 = 0.00423
+		assert.ok(blob.cost !== null && Math.abs(blob.cost - 0.00423) < 1e-12);
 		const missingProjection = toBlobs({ jobs: [{ ...priced, costUsd: undefined }], extractions: [] })[0]!;
 		assert.equal(missingProjection.cost, null, "the browser must not invent a fallback price");
 		const absent = toBlobs({ jobs: [job()], extractions: [] })[0]!;
@@ -256,7 +256,7 @@ describe("activity section render", () => {
 
 	it("shows total running cost when jobs are priced", () => {
 		const usage = {
-			model: "openrouter:z-ai/glm-5.3-flash",
+			model: "deepseek:deepseek-flash",
 			inputTokens: 10_000,
 			outputTokens: 1000,
 			cacheReadTokens: 0,
@@ -275,9 +275,9 @@ describe("activity section render", () => {
 				}}
 			/>,
 		);
-		// two identical priced jobs → 2 × $0.00139 = $0.00278 → $0.0028 total
-		// (pi-ai 1.10.0 glm-5.3-flash: 0.105/0.34 per 1M)
-		assert.match(html, /activity-total-cost[^>]*>\$0\.0028</);
+		// two identical priced jobs → 2 × $0.0042 = $0.0084 total
+		// (deepseek-flash: 0.3/1.2 per 1M)
+		assert.match(html, /activity-total-cost[^>]*>\$0\.0084</);
 	});
 
 	it("expanded card: END stays on the face row, the title isn't repeated (#450)", async () => {

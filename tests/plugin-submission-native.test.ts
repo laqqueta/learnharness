@@ -9,6 +9,7 @@ import { Type } from "typebox";
 import type { PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
 import * as photon from "@silvia-odwyer/photon-node";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall, type ImageContent, type StreamFunction } from "@earendil-works/pi-ai";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import type { Agent } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../src/core/native-messages.ts";
 
@@ -16,13 +17,21 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-submission-native-"));
 process.env.LH_DATA_DIR = path.join(root, "data");
 process.env.LH_AUTH_FILE = path.join(root, "auth.json");
+const prevDeepSeekKey = process.env.DEEPSEEK_API_KEY;
+process.env.DEEPSEEK_API_KEY = "sk-fixture-submission-native";
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("Unexpected network in native submission tests"); };
-after(() => { globalThis.fetch = originalFetch; fs.rmSync(root, { recursive: true, force: true }); });
+after(() => {
+	globalThis.fetch = originalFetch;
+	piModels().setProvider(deepseekProvider());
+	if (prevDeepSeekKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+	else process.env.DEEPSEEK_API_KEY = prevDeepSeekKey;
+	fs.rmSync(root, { recursive: true, force: true });
+});
 const { prepareSubmissionImages, prepareSubmissionImageChannels } = await import("../src/server/submission-images.ts");
 const { prepareAndSteerChat, registerLiveAgent, unregisterLiveAgent, discardChatDeliveries } = await import("../src/server/jobs.ts");
 const { stores } = await import("../src/server/stores.ts");
-const { piModels, piEngineForSpec, configureProviderSource } = await import("../src/agent/models.ts");
+const { piModels } = await import("../src/agent/models.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { createTeacherAgent, createPracticeAgent, createProberAgent } = await import("../src/agent/teacher-agent.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
@@ -32,7 +41,7 @@ const { toLlmMessages } = await import("../src/core/native-messages.ts");
 const { preparePluginQuestionAnswer } = await import("../src/server/plugin-questions.ts");
 const { preparePluginQuestionType, clonePluginQuestionJson } = await import("../src/core/plugin-questions.ts");
 const faux = createFauxCore({});
-const provider = "native-submission-fixture";
+const provider = "deepseek";
 const model = { ...faux.getModel(), provider, id: "vision", input: ["text", "image"] as ("text" | "image")[], inputLimits: { images: { resize: { maxWidth: 2, maxHeight: 2, maxBytes: 2048 } } } };
 const textModel = { ...model, id: "text", input: ["text"] as ("text" | "image")[] };
 let contexts: unknown[] = [];
@@ -259,12 +268,4 @@ test("steer HTTP route distinguishes stale replacements from the ordinary settle
 			if (!settled) assert.equal((await response.json()).code, "submission-stale");
 		} finally { unregisterLiveAgent(chat.id); discardChatDeliveries(chat.id); }
 	}
-});
-
-test("custom endpoint admission uses the existing effective-engine forced image policy, not sparse catalog input flags", async () => {
-	const entry = createProvider({ id: provider, models: [textModel], auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } }, api: { stream, streamSimple: stream } });
-	configureProviderSource({ isCustom: id => id === provider, sync: models => models.setProvider(entry) });
-	const engine = piEngineForSpec({ provider, id: "text" });
-	assert(engine.model.input.includes("image"));
-	assert.deepEqual(dimensions((await prepareSubmissionImages([image()], engine))![0]!), [2, 1]);
 });

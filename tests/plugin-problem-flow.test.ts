@@ -11,7 +11,7 @@ import type { PluginProblemProcessingContext } from "../src/core/plugin-problems
 import type { LhMessage } from "../src/core/native-messages.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-problem-flow-"));
-process.env.LH_DATA_DIR = path.join(root, "data"); process.env.LH_AUTH_FILE = path.join(root, "auth.json"); process.env.OPENROUTER_API_KEY = "isolated-presence-only";
+process.env.LH_DATA_DIR = path.join(root, "data"); process.env.LH_AUTH_FILE = path.join(root, "auth.json"); process.env.DEEPSEEK_API_KEY = "isolated-presence-only";
 const realFetch = globalThis.fetch; globalThis.fetch = async () => { throw Error("Unexpected external network"); };
 const dist = path.join(root, "data", "plugins", "problem-fixture", "dist"); fs.mkdirSync(dist, { recursive: true });
 fs.writeFileSync(path.join(dist, "manifest.json"), JSON.stringify({ apiVersion: 1, id: "problem-fixture", name: "Fixture", version: "1.0.0", minAppVersion: "0.4.1", backend: "backend.cjs" }));
@@ -29,7 +29,7 @@ async function fixture(t: TestContext, processSubmission: (context: PluginProble
   const id = `code${++serial}`, toolName = `problem_${id}`;
   const off = ctx.registerProblemType({ id, label: "Code", contractVersion: 1, tool: { toolName, description: "Pose code" }, problemSchema: Type.Object({}), submissionSchema: Type.String({ minLength: 1 }), processSubmission }); t.after(off);
   const chat = chatStore.createChat("Isolated plugin problem", "practice");
-  chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+  chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
   const input = { statement: "Implement f", mode: "composition", modelSolution: "The committed solution", payload: {} };
   const occurrence = { messageId: `${id}-pose`, contentIndex: 0, toolCallId: `${id}-call`, toolName };
   const snapshot = { protocolVersion: 1, problemId: `${id}-problem`, pluginId: "problem-fixture", typeId: id, label: "Code", contractVersion: 1,

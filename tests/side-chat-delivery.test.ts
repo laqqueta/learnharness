@@ -9,6 +9,7 @@ import { after, describe, it } from "node:test";
 import { Type } from "typebox";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall, type StreamFunction, type TranscriptContext } from "@earendil-works/pi-ai";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import type { PiEngine } from "../src/agent/models.ts";
 import type { LhMessage, SideChatThread } from "../src/core/index.ts";
 
@@ -16,7 +17,7 @@ assert.equal(process.env.NODE_ENV, "test");
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-side-delivery-"));
 process.env.LH_DATA_DIR = path.join(scratch, "data");
 process.env.LH_AUTH_FILE = path.join(scratch, "auth.json");
-process.env.OPENROUTER_API_KEY = "offline-test-presence-only";
+process.env.DEEPSEEK_API_KEY = "offline-test-presence-only";
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 const { chatStore } = await import("../src/store/chats.ts");
 const { createSideChatService } = await import("../src/server/side-chat.ts");
@@ -35,10 +36,32 @@ const { piModels } = await import("../src/agent/models.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { collectCitations, serializeCitation } = await import("../src/core/citations.ts");
 const { parseSideAskInput, SideChatInputError } = await import("../src/core/side-chat.ts");
-const { markUnadmittedUsage } = await import("../src/agent/subscription-request-cycle.ts");
+const { markUnadmittedUsage } = await import("../src/agent/usage-admission.ts");
 const { POST: dismissRoute } = await import("../app/api/chats/[id]/dismiss/route.ts");
 const { applyParkedDismissal, parkDismissal } = await import("../src/server/dismissal-park.ts");
-after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+const builtinDeepSeekModels = piModels().getModels("deepseek");
+const baseFlash = builtinDeepSeekModels.find((m) => m.id === "deepseek-flash")!;
+const SMALL_MODEL_ID = "fixture-small";
+const RESPONSES_MODEL_ID = "fixture-responses";
+const fixtureFaux = createFauxCore({});
+function registerFixtureDeepSeek(extraModels: typeof builtinDeepSeekModels = [], stream: StreamFunction = fixtureFaux.streamSimple) {
+	piModels().setProvider(createProvider({
+		id: "deepseek",
+		models: [
+			...builtinDeepSeekModels,
+			{ ...baseFlash, id: SMALL_MODEL_ID, contextWindow: 150_000, maxTokens: 32_768 },
+			{ ...baseFlash, id: RESPONSES_MODEL_ID, api: "openai-responses" as const, contextWindow: 200_000, maxTokens: 65_536 },
+			...extraModels,
+		],
+		auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } },
+		api: { stream, streamSimple: stream },
+	}));
+}
+registerFixtureDeepSeek();
+after(() => {
+	piModels().setProvider(deepseekProvider());
+	fs.rmSync(scratch, { recursive: true, force: true });
+});
 
 const args = { type: "check", nodeId: "continuity", question: "Which is continuous?", options: [{ label: "A", value: "a" }, { label: "B", value: "b" }], correctAnswer: "b", explanation: "SECRET-KEY" };
 const at = "2026-11-05T00:00:00Z";
@@ -54,7 +77,7 @@ function fixture() {
 	} };
 	const service = createSideChatService({ chatStore, engineFor: async () => engine, instructions: () => "Toolless clarification helper" });
 	const chat = chatStore.createChat("Append-only side conversation");
-	chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: SMALL_MODEL_ID } });
 	const explanation: LhMessage = { ...fauxAssistantMessage("Explanation about continuity."), id: "explanation" };
 	const question: LhMessage = { ...fauxAssistantMessage([fauxToolCall("quiz", args, { id: "check" })], { stopReason: "toolUse" }), id: "question" };
 	chatStore.saveMessages(chat.id, [newUserMessage("Teach me"), explanation, question]);
@@ -63,7 +86,7 @@ function fixture() {
 	return { service, chatId: chat.id, anchor, finish, contexts, calls: () => calls };
 }
 function aggregate(f: ReturnType<typeof fixture>) {
-	const window = catalogContextLimits().get("openrouter:z-ai/glm-5.3-flash") ?? 150_000;
+	const window = catalogContextLimits().get(`deepseek:${SMALL_MODEL_ID}`) ?? 150_000;
 	const count = Math.ceil(window / 3500) + 4;
 	const threads: SideChatThread[] = Array.from({ length: count }, (_, index) => ({
 		id: `side_older_${index}`, anchor: { messageId: `older_${index}`, partId: `older_${index}-t0`, blockIndex: 0, blockText: "Older lesson" }, open: true, createdAt: at,
@@ -98,18 +121,17 @@ async function mainInput(chatId: string, input: unknown, service: ReturnType<typ
 describe("reasoning option × side-request composition", () => {
 	const phases = ["initial", "internal", "first-assembled", "internal-assembled"] as const;
 	type Phase = typeof phases[number];
-	type Identity = "matching" | "wrong-provider" | "wrong-model" | "wrong-api" | "openrouter";
+	type Identity = "matching" | "wrong-provider" | "wrong-model" | "wrong-api" | "non-responses";
 	async function exercise(phase: Phase, includeReasoning: boolean | undefined, identity: Identity = "matching") {
-		const previousSettings = readSettings(), previousKey = process.env.OPENAI_API_KEY;
-		process.env.OPENAI_API_KEY = "offline-test-presence-only";
+		const previousSettings = readSettings();
 		writeSettings({ compaction: includeReasoning === undefined ? {} : { includeReasoning }, graph: { enabled: false } });
 		assert.equal(readSettings()!.compaction?.includeReasoning, includeReasoning, "omitted flag really remains absent in the persisted fixture");
 		try {
 			const f = fixture();
-			const spec = identity === "openrouter" ? { provider: "openrouter", id: "z-ai/glm-5.3-flash" } : { provider: "openai", id: "gpt-5" };
+			const spec = identity === "non-responses" ? { provider: "deepseek", id: SMALL_MODEL_ID } : { provider: "deepseek", id: RESPONSES_MODEL_ID };
 			const requestModel = piModels().getModel(spec.provider, spec.id)!;
 			assert.ok(requestModel);
-			if (identity !== "openrouter") assert.equal(requestModel.api, "openai-responses");
+			if (identity !== "non-responses") assert.equal(requestModel.api, "openai-responses");
 			chatStore.saveSettings(f.chatId, { model: spec });
 			const window = catalogContextLimits().get(`${spec.provider}:${spec.id}`)!;
 			const budget = window - Math.min(16_384, requestModel.maxTokens);
@@ -216,8 +238,8 @@ describe("reasoning option × side-request composition", () => {
 			if (expectedRefusal) {
 				const failure = stopped.messages.at(-1)!; assert.equal(failure.role, "assistant");
 				if (failure.role === "assistant") assert.equal(failure.errorMessage, SIDE_CONTEXT_BUDGET_ERROR);
-				const larger = piModels().getModels("openai").filter((model) => model.contextWindow > window * 1.5).sort((a, b) => b.contextWindow - a.contextWindow)[0]!;
-				assert.ok(larger); chatStore.saveSettings(f.chatId, { model: { provider: "openai", id: larger.id } });
+				const larger = piModels().getModels("deepseek").filter((model) => model.contextWindow > window * 1.5).sort((a, b) => b.contextWindow - a.contextWindow)[0]!;
+				assert.ok(larger); chatStore.saveSettings(f.chatId, { model: { provider: "deepseek", id: larger.id } });
 				const retried = await mainInput(f.chatId, { type: "retry" }, f.service);
 				assert.equal(retried.contexts.length, 1); assertRawWire(retried.contexts[0]!);
 				assert.equal(reads, internal ? 1 : 0, "Retry never replays completed tools");
@@ -229,14 +251,12 @@ describe("reasoning option × side-request composition", () => {
 			}
 		} finally {
 			writeSettings(previousSettings ?? {});
-			if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
-			else process.env.OPENAI_API_KEY = previousKey;
 		}
 	}
 	for (const phase of phases) for (const enabled of [undefined, false, true]) {
 		it(`${phase}: protected matching Responses floor with includeReasoning=${enabled}`, () => exercise(phase, enabled));
 	}
-	for (const identity of ["wrong-provider", "wrong-model", "wrong-api", "openrouter"] as const) {
+	for (const identity of ["wrong-provider", "wrong-model", "wrong-api", "non-responses"] as const) {
 		it(`ON preserves the original side-admission heuristic for ${identity}`, () => exercise("initial", true, identity));
 	}
 });
@@ -245,7 +265,7 @@ describe("append-only main-request delivery", () => {
 	for (const nativeUnderestimates of [false, true]) {
 		it(`the first ordinary request after Antigravity uses legacy side-cargo admission (native occupancy ${nativeUnderestimates ? "too low" : "too high"})`, async () => {
 			const f = fixture();
-			const window = catalogContextLimits().get("openrouter:z-ai/glm-5.3-flash")!;
+			const window = catalogContextLimits().get(`deepseek:${SMALL_MODEL_ID}`)!;
 			const past = fauxAssistantMessage("Explanation about continuity.");
 			const input = nativeUnderestimates ? window + 1000 : 2000;
 			const agy: LhMessage = { ...past, id: f.anchor.messageId, provider: "antigravity", api: "antigravity-acp", model: "fixture", cliContextWindow: window * 2,
@@ -474,8 +494,11 @@ describe("append-only main-request delivery", () => {
 		chatStore.updateSideChats(f.chatId, () => [thread]);
 		let captures = 0;
 		const service = { ...f.service, snapshot: (id: string) => {
-			if (++captures === 2) chatStore.updateSideChats(id, (threads) => threads.map((entry) => ({ ...entry,
-				messages: [...entry.messages, { id: "gap_answer", role: "assistant", text: "FIRST CALL GAP REPLY", at: new Date().toISOString() }] })));
+			if (++captures === 1) {
+				assert.equal(chatStore.getChat(id)!.messages.at(-1)!.role, "toolResult", "HTTP write-ahead already persisted the learner input");
+				chatStore.updateSideChats(id, (threads) => threads.map((entry) => ({ ...entry,
+					messages: [...entry.messages, { id: "gap_answer", role: "assistant", text: "FIRST CALL GAP REPLY", at: new Date().toISOString() }] })));
+			}
 			return f.service.snapshot(id);
 		} };
 		const result = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, service);
@@ -569,9 +592,9 @@ describe("append-only main-request delivery", () => {
 		assert.equal(retryDrops(stopped.messages).size, 1);
 		assert.equal(stopped.messages.filter((message) => message.role === "custom" && message.customType === "side-question").length, 0);
 		const rawCount = sideConversationEntries(stopped).length;
-		const larger = [...catalogContextLimits()].filter(([key]) => key.startsWith("openrouter:")).sort((a, b) => b[1] - a[1])[0]!;
-		assert.ok(larger[1] > (catalogContextLimits().get("openrouter:z-ai/glm-5.3-flash") ?? 150_000) * 1.5);
-		chatStore.saveSettings(f.chatId, { model: { provider: "openrouter", id: larger[0].slice("openrouter:".length) } });
+		const larger = [...catalogContextLimits()].filter(([key]) => key.startsWith("deepseek:")).sort((a, b) => b[1] - a[1])[0]!;
+		assert.ok(larger[1] > (catalogContextLimits().get(`deepseek:${SMALL_MODEL_ID}`) ?? 150_000) * 1.5);
+		chatStore.saveSettings(f.chatId, { model: { provider: "deepseek", id: larger[0].slice("deepseek:".length) } });
 		const retried = await mainInput(f.chatId, { type: "retry" }, f.service);
 		assert.equal(retried.contexts.length, 1); assert.equal(reads, 1, "completed tool is not replayed");
 		const saved = chatStore.getChat(f.chatId)!;
@@ -582,9 +605,9 @@ describe("append-only main-request delivery", () => {
 
 	for (const phase of ["first", "internal"] as const) it(`refuses ${phase}-call side cargo plus queued learner steering that fit separately, without consuming either or replaying tools`, async () => {
 		const f = fixture();
-		const selected = [...catalogContextLimits()].filter(([key, window]) => key.startsWith("openrouter:") && window >= 128_000)
+		const selected = [...catalogContextLimits()].filter(([key, window]) => key.startsWith("deepseek:") && window >= 128_000)
 			.sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))[0]!;
-		chatStore.saveSettings(f.chatId, { model: { provider: "openrouter", id: selected[0].slice("openrouter:".length) } });
+		chatStore.saveSettings(f.chatId, { model: { provider: "deepseek", id: selected[0].slice("deepseek:".length) } });
 		const brief: SideChatThread = { id: "side_brief", anchor: f.anchor, open: true, createdAt: at, messages: [
 			{ id: "brief_q", role: "user", text: "ALREADY SHARED QUESTION", at }, { id: "brief_a", role: "assistant", text: "ALREADY SHARED REPLY", at },
 		] };
@@ -641,9 +664,9 @@ describe("append-only main-request delivery", () => {
 		const failure = stopped.messages.at(-1)!; assert.equal(failure.role, "assistant");
 		if (failure.role === "assistant") assert.equal(failure.errorMessage, SIDE_CONTEXT_BUDGET_ERROR);
 		if (phase === "internal") assert.match(JSON.stringify(contexts[0]), /ALREADY SHARED REPLY/);
-		const larger = [...catalogContextLimits()].filter(([key]) => key.startsWith("openrouter:")).sort((a, b) => b[1] - a[1])[0]!;
+		const larger = [...catalogContextLimits()].filter(([key]) => key.startsWith("deepseek:")).sort((a, b) => b[1] - a[1])[0]!;
 		assert.ok(larger[1] > selected[1] * 1.5);
-		chatStore.saveSettings(f.chatId, { model: { provider: "openrouter", id: larger[0].slice("openrouter:".length) } });
+		chatStore.saveSettings(f.chatId, { model: { provider: "deepseek", id: larger[0].slice("deepseek:".length) } });
 		const retried = await mainInput(f.chatId, { type: "retry" }, f.service);
 		assert.equal(retried.contexts.length, 1); assert.equal(reads, phase === "first" ? 0 : 1, "no completed tool replay");
 		const saved = chatStore.getChat(f.chatId)!;
@@ -657,24 +680,19 @@ describe("append-only main-request delivery", () => {
 
 	it("retries an internal budget refusal after a large tool result by compacting onto the tool call instead of the failed assistant", async () => {
 		const previousSettings = readSettings();
-		const providerId = "compaction-retry-fixture";
+		const providerId = "deepseek";
 		const summaryFaux = createFauxCore({});
-		const entry = { ...summaryFaux.getModel(), provider: providerId, id: "retry-model" };
+		const f = fixture();
+		const prompt = Math.ceil(composeInstructions("teacher").length / 4);
+		const threshold = prompt + 70_000;
+		const entry = { ...summaryFaux.getModel(), provider: providerId, id: "retry-model", contextWindow: threshold + 16_384, maxTokens: 16_384 };
 		summaryFaux.setResponses([fauxAssistantMessage("Compact summary of older lesson.")]);
 		let summaryCalls = 0;
 		const summaryStream: StreamFunction = (model, context, options) => {
 			summaryCalls++;
 			return summaryFaux.streamSimple(model, context, options);
 		};
-		piModels().setProvider(createProvider({
-			id: providerId,
-			models: [entry],
-			auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } },
-			api: { stream: summaryStream, streamSimple: summaryStream },
-		}));
-		const f = fixture();
-		const prompt = Math.ceil(composeInstructions("teacher").length / 4);
-		const threshold = prompt + 70_000;
+		registerFixtureDeepSeek([entry], summaryStream);
 		writeSettings({ compaction: { thresholdTokens: threshold }, graph: { enabled: false } });
 		const env: Record<string, string | undefined> = process.env;
 		const originalNodeEnv = env.NODE_ENV;
@@ -836,7 +854,7 @@ describe("append-only main-request delivery", () => {
 			else env.NODE_ENV = originalNodeEnv;
 			await awaitCompaction(f.chatId);
 			writeSettings(previousSettings ?? {});
-			piModels().deleteProvider(providerId);
+			registerFixtureDeepSeek();
 		}
 	});
 
