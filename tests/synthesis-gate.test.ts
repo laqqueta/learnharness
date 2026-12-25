@@ -347,6 +347,8 @@ describe("CL-01 — SessionStructureTab synthesis-lock veil (REQ-003, ADR-002)",
 				role: "custom" as const,
 				customType: "probe-handoff" as const,
 				content: "INTERNAL",
+				display: false,
+				details: {},
 				timestamp: 4,
 			},
 		];
