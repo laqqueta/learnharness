@@ -1,0 +1,224 @@
+{
+  "version": 1,
+  "baselinePreSyncRef": "201a17e6b170e6a92277119e9abb67a9894adee9",
+  "goldenFixturesRef": "201a17e6b170e6a92277119e9abb67a9894adee9",
+  "retiredPathTombstones": [
+    "app/api/claude-code/route.ts",
+    "app/api/custom-provider/route.ts",
+    "app/api/subscriptions/browser/route.ts",
+    "app/api/subscriptions/route.ts",
+    "components/settings/chatgpt-connection.tsx",
+    "components/settings/claude-code-status.tsx",
+    "components/settings/subscription-client.ts",
+    "components/settings/subscription-connections.tsx",
+    "docs/claude-code.md",
+    "docs/custom-providers.md",
+    "electron/chatgpt-ipc.cjs",
+    "electron/chatgpt.cjs",
+    "electron/subscription-ipc.cjs",
+    "electron/subscription-store.cjs",
+    "electron/subscriptions.cjs",
+    "electron/web-subscription-browser.cjs",
+    "public/siwc/chatgpt-logo-white.svg",
+    "scripts/smoke-web-subscriptions.mjs",
+    "src/agent/chatgpt-bridge.ts",
+    "src/agent/chatgpt-request-cycle.ts",
+    "src/agent/chatgpt-stream.ts",
+    "src/agent/claude-code/binary.ts",
+    "src/agent/claude-code/cli-events.ts",
+    "src/agent/claude-code/constants.ts",
+    "src/agent/claude-code/context-window.ts",
+    "src/agent/claude-code/installation.ts",
+    "src/agent/claude-code/launch.ts",
+    "src/agent/claude-code/live-processes.ts",
+    "src/agent/claude-code/provider.ts",
+    "src/agent/claude-code/rejected-output.ts",
+    "src/agent/claude-code/reuse-context.ts",
+    "src/agent/claude-code/stream.ts",
+    "src/agent/claude-code/tool-bridge.ts",
+    "src/agent/claude-code/transcript.ts",
+    "src/agent/subscription-bridge.ts",
+    "src/agent/subscription-connections.ts",
+    "src/agent/subscription-request-cycle.ts",
+    "src/agent/subscription-runtime.ts",
+    "src/agent/subscription-stream.ts",
+    "src/core/contracts/chatgpt.ts",
+    "src/core/contracts/claude-code.ts",
+    "src/core/contracts/subscriptions.ts",
+    "src/core/custom-provider-auth.ts",
+    "src/server/claude-code-config.ts",
+    "src/server/claude-code.ts",
+    "src/server/custom-provider-auth.ts",
+    "src/server/custom-provider-body.ts",
+    "src/server/custom-provider-http.ts",
+    "src/server/custom-provider.ts",
+    "src/server/remote-model-catalog.ts",
+    "src/server/web-subscription-http.ts",
+    "src/server/web-subscriptions.ts",
+    "tests/chatgpt-auth.test.ts",
+    "tests/chatgpt-background.test.ts",
+    "tests/chatgpt-catalog.test.ts",
+    "tests/chatgpt-connection-ui.test.tsx",
+    "tests/chatgpt-dev-ipc.test.ts",
+    "tests/chatgpt-file-store.test.ts",
+    "tests/chatgpt-request-cycle.test.ts",
+    "tests/chatgpt-stream.test.ts",
+    "tests/chatgpt-ui.test.tsx",
+    "tests/chatgpt-usage.test.ts",
+    "tests/claude-code-binary.test.ts",
+    "tests/claude-code-context-ui.test.tsx",
+    "tests/claude-code-context-window.test.ts",
+    "tests/claude-code-empty-thinking.test.ts",
+    "tests/claude-code-harness.test.ts",
+    "tests/claude-code-installation.test.ts",
+    "tests/claude-code-opt-in.test.ts",
+    "tests/claude-code-provider.test.ts",
+    "tests/claude-code-refusal-details.test.ts",
+    "tests/claude-code-status-http.test.ts",
+    "tests/claude-code-status-ui.test.tsx",
+    "tests/claude-code-stream.test.ts",
+    "tests/claude-code-tool-bridge.test.ts",
+    "tests/claude-code-transcript.test.ts",
+    "tests/claude-code-usage.test.tsx",
+    "tests/claude-code-version-runner.test.ts",
+    "tests/custom-endpoint.test.ts",
+    "tests/custom-provider-boundaries.test.ts",
+    "tests/custom-provider-key-clear.test.tsx",
+    "tests/custom-provider-lifecycle.test.ts",
+    "tests/custom-provider-restart.test.ts",
+    "tests/custom-provider-route.test.ts",
+    "tests/custom-provider-ui.test.tsx",
+    "tests/fixtures/claude-code/fake-claude.mjs",
+    "tests/fixtures/claude-code/signed-out.jsonl",
+    "tests/fixtures/claude-code/text.jsonl",
+    "tests/fixtures/claude-code/tool.jsonl",
+    "tests/gemini-thought-signature.test.ts",
+    "tests/helpers/custom-provider-auth.ts",
+    "tests/helpers/custom-provider-crash.ts",
+    "tests/openrouter-free-models.test.ts",
+    "tests/provider-tracing.test.ts",
+    "tests/remote-model-catalog.test.ts",
+    "tests/subscription-auth.test.ts",
+    "tests/subscription-background.test.ts",
+    "tests/subscription-connection-ui.test.tsx",
+    "tests/subscription-stream.test.ts",
+    "tests/subscription-usage.test.tsx",
+    "tests/web-subscription-client.test.tsx",
+    "tests/web-subscription-payload.test.ts",
+    "tests/web-subscriptions.test.ts"
+  ],
+  "retiredTokenPatterns": [
+    "claude-code",
+    "chatgpt",
+    "github-copilot",
+    "xai-subscription",
+    "custom-provider",
+    "CUSTOM_OPENAI_API_KEY",
+    "openrouter",
+    "openai-codex",
+    "bedrock-converse-stream",
+    "anthropic-messages",
+    "google-generative-ai",
+    "builtinProviders",
+    "OPENAI_API_KEY",
+    "GROQ_API_KEY"
+  ],
+  "purgeScanRoots": [
+    "src",
+    "app",
+    "components",
+    "electron"
+  ],
+  "upstreamUnfreezePaths": [
+    "package.json",
+    "package-lock.json",
+    "eslint.config.mjs",
+    "plugins/drawing-pad",
+    "plugins/coding-questions"
+  ],
+  "protectedSeams": [
+    {
+      "id": "adhd-pre-dispatch-chat-handler",
+      "file": "src/server/chat-handler.ts",
+      "requiredPatterns": [
+        "from\\s+[\"']\\./adhd-pre-dispatch\\.ts[\"']",
+        "evaluateAdhdPreDispatchTexts\\s*\\("
+      ],
+      "minCounts": {
+        "evaluateAdhdPreDispatchTexts\\s*\\(": 2
+      }
+    },
+    {
+      "id": "adhd-pre-dispatch-steer-route",
+      "file": "app/api/chats/[id]/steer/route.ts",
+      "requiredPatterns": [
+        "from\\s+[\"']@/src/server[\"']",
+        "AdhdPreDispatchError",
+        "prepareAndSteerChat\\s*\\("
+      ]
+    },
+    {
+      "id": "adhd-pre-dispatch-jobs",
+      "file": "src/server/jobs.ts",
+      "requiredPatterns": [
+        "from\\s+[\"']\\./adhd-pre-dispatch\\.ts[\"']",
+        "evaluateAdhdPreDispatchTexts\\s*\\("
+      ],
+      "minCounts": {
+        "evaluateAdhdPreDispatchTexts\\s*\\(": 2
+      }
+    },
+    {
+      "id": "supervisor-ui-stream-filter",
+      "file": "src/server/pi/ui-stream.ts",
+      "requiredPatterns": [
+        "uniqued\\.type\\s*===\\s*[\"']message_start[\"']",
+        "uniqued\\.type\\s*===\\s*[\"']message_update[\"']",
+        "supervisorGate\\.filterUpdateMessage\\s*\\("
+      ],
+      "minCounts": {
+        "supervisorGate\\.filterUpdateMessage\\s*\\(": 2
+      }
+    },
+    {
+      "id": "antigravity-same-origin-csrf",
+      "file": "src/server/antigravity.ts",
+      "requiredPatterns": [
+        "from\\s+[\"']\\./desktop-access\\.ts[\"']",
+        "sameOriginRequestOrigin\\s*\\("
+      ]
+    },
+    {
+      "id": "antigravity-reject-raw-stream",
+      "file": "src/agent/models.ts",
+      "requiredPatterns": [
+        "from\\s+[\"']\\./antigravity/provider\\.ts[\"']",
+        "streamFn\\s*:\\s*rejectAntigravityStream"
+      ]
+    },
+    {
+      "id": "ephemeral-model-slot-seeding",
+      "file": "src/server/stores.ts",
+      "requiredPatterns": [
+        "applySeededModelSlots\\s*\\(",
+        "effectiveSettings\\s*\\("
+      ]
+    },
+    {
+      "id": "synthesis-veil-chat-ui",
+      "file": "components/chat.tsx",
+      "requiredPatterns": [
+        "isTranscriptVeilActive\\s*\\(",
+        "<SynthesisGate\\b",
+        "session-structure-synthesis-veil"
+      ]
+    }
+  ],
+  "frozenAgentsMarkers": [
+    "<!-- BEGIN:nextjs-agent-rules -->",
+    "<!-- END:nextjs-agent-rules -->",
+    "# Session Start: Read HANDOFF.md First",
+    "# No guessing",
+    "# ADHD Learning Harness Architecture"
+  ]
+}
