@@ -190,7 +190,7 @@ function questionAnswer(toolCallId: string, text = continueText): Parameters<typ
 async function runOtherModel(id: string, previousRef?: AntigravityResumeReference) {
  const faux = createFauxCore({});
  const provider = "deepseek";
- const model = { ...faux.getModel(), provider, id: "offline" };
+ const model = { ...faux.getModel(), api: "openai-completions" as const, provider, id: "offline" };
  faux.setResponses([fauxAssistantMessage("Other provider’s real saved output")]);
  piModels().setProvider(createProvider({ id: provider, models: [...deepseekProvider().getModels(), model], auth: { apiKey: { name: "offline", resolve: async () => ({ auth: {} }) } }, api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
  try {

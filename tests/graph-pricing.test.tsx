@@ -15,7 +15,7 @@ const base = deepseekProvider();
 const template = base.getModels()[0]!;
 const faux = createFauxCore({});
 const cacheWriteModel = { ...template, id: "graph-cache-write-fixture", cost: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 } };
-piModels().setProvider(createProvider({ id: "deepseek", models: [...base.getModels(), cacheWriteModel], api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
+piModels().setProvider(createProvider({ id: "deepseek", auth: base.auth, models: [...base.getModels(), cacheWriteModel], api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
 test.after(() => piModels().setProvider(deepseekProvider()));
 
 const usage = (over: Partial<CallUsage> = {}): CallUsage => ({ inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 20_000, reasoningTokens: 0, ...over });

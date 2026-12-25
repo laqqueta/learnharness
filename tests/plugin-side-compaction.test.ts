@@ -97,7 +97,7 @@ for (const practice of [false, true]) test(`${practice ? "plugin practice submis
 			assert.match(JSON.stringify(context.messages), /NEW_SIDE_CARGO/);
 			return fauxAssistantMessage("Review after the accepted submission.");
 		}]);
-		piModels().setProvider(createProvider({ id: model.provider, models: [...deepseekProvider().getModels(), model], auth: { apiKey: { name: "offline", resolve: async () => ({ auth: {} }) } },
+		piModels().setProvider(createProvider({ id: model.provider, models: [...deepseekProvider().getModels(), { ...model, api: "openai-completions" as const }], auth: { apiKey: { name: "offline", resolve: async () => ({ auth: {} }) } },
 			api: { stream: (m, context, opts) => { contexts.push(structuredClone(context)); return modelFaux.streamSimple(m, context, opts); }, streamSimple: (m, context, opts) => { contexts.push(structuredClone(context)); return modelFaux.streamSimple(m, context, opts); } } }));
 		writeSettings({ graph: { enabled: false }, compaction: { thresholdTokens: 80000 }, models: { strong: { model: { provider: model.provider, id: model.id } } } });
 		chatStore.saveSettings(chat.id, { model: { provider: model.provider, id: model.id } });

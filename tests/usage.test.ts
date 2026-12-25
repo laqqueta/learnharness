@@ -39,7 +39,7 @@ test("cache writes: precise short/one-hour costs and honest unknown historical s
 	const template = base.getModels()[0]!;
 	const faux = createFauxCore({});
 	const fixtureModel = { ...template, id: "cache-write-fixture", cost: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 } };
-	piModels().setProvider(createProvider({ id: "deepseek", models: [...base.getModels(), fixtureModel], api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
+	piModels().setProvider(createProvider({ id: "deepseek", auth: base.auth, models: [...base.getModels(), fixtureModel], api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
 	try {
 		const usage = call({ inputTokens: 1_000_000, cacheWriteTokens: 500_000, cacheWrite1hTokens: 0 });
 		assert.equal(callCost(usage, "deepseek:cache-write-fixture"), 1.625);
