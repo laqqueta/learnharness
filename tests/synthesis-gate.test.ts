@@ -286,3 +286,393 @@ describe("T8 — Screen-Off 3-Minute Whole-Concept Synthesis Gate & KG Diff (REQ
 		assert.equal(dispatched, false);
 	});
 });
+
+describe("CL-01 — SessionStructureTab synthesis-lock veil (REQ-003, ADR-002)", () => {
+	async function mountChatForVeil(opts: {
+		chatId: string;
+		kind?: "teach" | "practice";
+		initialAdhdMode?: boolean;
+		initialMission: MissionState | null;
+	}) {
+		const React = (await import("react")).default;
+		const { act } = await import("react");
+		(globalThis as Record<string, unknown>).React = React;
+		const { Chat } = await import("../components/chat.tsx");
+		const { mountPluginChrome } = await import("./helpers/plugin-chrome.tsx");
+		const { planBlocksFor } = await import("../src/core/plan-blocks.ts");
+		const { kbdEventForAction: kbdEventForChat } = await import("../src/core/keyboard.ts");
+
+		const tree = {
+			nodes: [{ id: "a", title: "Memory Ordering" }],
+			edges: [],
+			version: 1 as const,
+		};
+		const usage = {
+			input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		};
+		const openingUser = {
+			id: "m_open",
+			role: "user" as const,
+			timestamp: 1,
+			content: "LEARNER_SECRET_SENTINEL explain happens-before",
+		};
+		const probeDoneTurn = [
+			{
+				id: "m_probe",
+				role: "assistant" as const,
+				api: "openai-completions",
+				provider: "deepseek",
+				model: "fixture",
+				timestamp: 2,
+				stopReason: "toolUse" as const,
+				usage,
+				content: [
+					{ type: "text" as const, text: "Probing done." },
+					{ type: "toolCall" as const, id: "call_probe_done", name: "probe_done", arguments: {} as never },
+				],
+			},
+			{
+				id: "r_probe_done",
+				role: "toolResult" as const,
+				toolCallId: "call_probe_done",
+				toolName: "probe_done",
+				content: [{ type: "text" as const, text: "ok" }],
+				details: { ok: true } as never,
+				isError: false,
+				timestamp: 3,
+			},
+			{
+				id: "m_handoff",
+				role: "custom" as const,
+				customType: "probe-handoff" as const,
+				content: "INTERNAL",
+				timestamp: 4,
+			},
+		];
+		const planTurn = [
+			{
+				id: "m_plan",
+				role: "assistant" as const,
+				api: "openai-completions",
+				provider: "deepseek",
+				model: "fixture",
+				timestamp: 5,
+				stopReason: "toolUse" as const,
+				usage,
+				content: [
+					{ type: "text" as const, text: "Plan ready." },
+					{ type: "toolCall" as const, id: "call_plan", name: "plan_init", arguments: { tree } as never },
+				],
+			},
+			{
+				id: "r_plan",
+				role: "toolResult" as const,
+				toolCallId: "call_plan",
+				toolName: "plan_init",
+				content: [{ type: "text" as const, text: "ok" }],
+				details: { ok: true, tree } as never,
+				isError: false,
+				timestamp: 6,
+			},
+		];
+		const teachTurn = [
+			{
+				id: "m_teach",
+				role: "assistant" as const,
+				api: "openai-completions",
+				provider: "deepseek",
+				model: "fixture",
+				timestamp: 7,
+				stopReason: "stop" as const,
+				usage,
+				content: [
+					{
+						type: "text" as const,
+						text: "## HAPPENS_BEFORE_HEADING_SENTINEL\n\nTUTOR_PROSE_SENTINEL explains visibility.",
+					},
+					{
+						type: "toolCall" as const,
+						id: "call_quiz",
+						name: "quiz",
+						arguments: {
+							type: "check",
+							nodeId: "a",
+							question: "QUESTION_SENTINEL?",
+							options: [{ label: "A" }, { label: "B" }],
+							correctAnswer: "A",
+							explanation: "SECRET",
+						} as never,
+					},
+				],
+			},
+		];
+		const messages = [
+			openingUser,
+			...probeDoneTurn,
+			...planTurn,
+			...planBlocksFor([openingUser, ...probeDoneTurn], planTurn, tree, [openingUser, ...probeDoneTurn, ...planTurn]),
+			...teachTurn,
+		];
+
+		let currentMission = opts.initialMission;
+		const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+		Object.assign(globalThis, {
+			ResizeObserver: class {
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			},
+		});
+
+		const fixture = await mountPluginChrome(
+			{ activate() {} },
+			React.createElement(Chat, {
+				chatId: opts.chatId,
+				title: "Synthesis Veil Session",
+				kind: opts.kind ?? "teach",
+				initialMessages: messages,
+				initialAdhdMode: opts.initialAdhdMode,
+			}),
+			{
+				pathname: `/chat/${opts.chatId}`,
+				prepareDom(dom) {
+					const prototype = dom.window.HTMLElement.prototype;
+					const saved = [
+						[dom.window, "location"],
+						[dom.window, "localStorage"],
+						[prototype, "getAnimations"],
+						[prototype, "offsetWidth"],
+						[prototype, "clientHeight"],
+						[prototype, "scrollHeight"],
+					].map(([object, key]) => ({
+						object: object as object,
+						key: key as string,
+						descriptor: Object.getOwnPropertyDescriptor(object, key as string),
+					}));
+					const values = new Map<string, string>();
+					Object.defineProperty(dom.window, "location", {
+						configurable: true,
+						value: new URL(`http://fixture/chat/${opts.chatId}`),
+					});
+					Object.defineProperty(dom.window, "localStorage", {
+						configurable: true,
+						value: {
+							getItem: (key: string) => values.get(key) ?? null,
+							setItem: (key: string, value: string) => values.set(key, value),
+							removeItem: (key: string) => values.delete(key),
+						},
+					});
+					Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
+					Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
+					Object.defineProperty(prototype, "clientHeight", { configurable: true, value: 400 });
+					Object.defineProperty(prototype, "scrollHeight", { configurable: true, value: 400 });
+					return () => {
+						for (const { object, key, descriptor } of saved) {
+							if (descriptor) Object.defineProperty(object, key, descriptor);
+							else Reflect.deleteProperty(object, key);
+						}
+					};
+				},
+				fetch: async (input, init) => {
+					const url = String(input);
+					if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
+					if (url === "/api/settings") return Response.json({});
+					if (url === `/api/chats/${opts.chatId}`) return Response.json({ id: opts.chatId, messages });
+					if (url === `/api/chats/${opts.chatId}/side-chats`) return Response.json({ threads: [] });
+					if (url === `/api/jobs?chatId=${opts.chatId}`) return Response.json({ jobs: [], turnInFlight: false });
+					if (url.startsWith("/api/graph/")) return Response.json({ covered: 0, total: 0, enabled: false });
+					if (url === "/api/stt/local") {
+						return Response.json({
+							model: { id: "parakeet-v3", label: "Parakeet v3", state: "missing", totalBytes: 600_000_000 },
+						});
+					}
+					if (url === `/api/missions/${opts.chatId}`) {
+						if (init?.method === "POST") {
+							const body = JSON.parse(String(init.body ?? "{}")) as { action?: string };
+							if (body.action === "wrap" && currentMission) {
+								currentMission = missionCore.triggerWrapAndRecall(currentMission, Date.now());
+							} else if (body.action === "defer_synthesis" && currentMission) {
+								currentMission = missionCore.deferMissionSynthesis(currentMission, Date.now());
+							}
+						}
+						return Response.json({ mission: currentMission });
+					}
+					return Response.json({});
+				},
+			},
+		);
+
+		const cleanup = async () => {
+			await fixture.close();
+			if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver);
+			else Reflect.deleteProperty(globalThis, "ResizeObserver");
+		};
+
+		return { fixture, act, kbdEventForChat, cleanup };
+	}
+
+	it("Fixture 4: live-veils an already-open SessionStructureTab on synthesis lock, blocks chip/shortcut, and restores cleanly on defer", async () => {
+		const now = Date.now();
+		const started = missionCore.createMissionState({
+			chatId: "veil_live_transition",
+			targetText: "Java memory model",
+			durationMs: 900_000,
+			nowMs: now,
+		});
+		assert.equal(started.ok, true);
+
+		const env = await mountChatForVeil({
+			chatId: "veil_live_transition",
+			initialAdhdMode: true,
+			initialMission: started.state,
+		});
+		try {
+			const doc = env.fixture.document;
+			// Flush initial mission GET effect
+			await env.act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+
+			const chip = doc.querySelector<HTMLButtonElement>('[data-testid="session-structure-chip"]');
+			assert.ok(chip, "Structure chip should render for teaching chat");
+			assert.equal(chip.disabled, false, "Structure chip should be enabled while mission is active");
+
+			// Open Session Structure while unlocked
+			await env.fixture.click(chip);
+			const openPanel = doc.querySelector<HTMLElement>("[data-session-structure]");
+			assert.ok(openPanel, "SessionStructureTab should mount while unlocked");
+			assert.equal(Boolean(doc.querySelector('[data-testid="session-structure-synthesis-veil"]')), false);
+			assert.ok(openPanel.textContent?.includes("HAPPENS_BEFORE_HEADING_SENTINEL"));
+			assert.ok(openPanel.textContent?.includes("LEARNER_SECRET_SENTINEL"));
+			assert.ok(openPanel.textContent?.includes("QUESTION_SENTINEL?"));
+
+			// Transition to synthesis_locked WHILE the tab is already open
+			const wrapBtn = Array.from(doc.querySelectorAll("button")).find((btn) =>
+				btn.textContent?.includes("Wrap"),
+			);
+			assert.ok(wrapBtn, "MissionClock Wrap & Recall button should exist");
+			await env.fixture.click(wrapBtn);
+			await env.act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+
+			// Chip is disabled, outline unmounted, veil rendered with zero transcript leaks
+			assert.equal(chip.disabled, true, "Structure chip must be disabled while synthesisLocked");
+			assert.equal(Boolean(doc.querySelector("[data-session-structure]")), false, "SessionStructureTab must unmount when locked");
+			const veil = doc.querySelector<HTMLElement>('[data-testid="session-structure-synthesis-veil"]');
+			assert.ok(veil, "Synthesis lock veil must render inside the right-panel portal");
+			assert.equal(veil.getAttribute("role"), "status");
+
+			const portalEntry = veil.closest("[data-right-panel-entry]") ?? veil;
+			const portalText = portalEntry.textContent ?? "";
+			assert.equal(portalText.includes("HAPPENS_BEFORE_HEADING_SENTINEL"), false);
+			assert.equal(portalText.includes("LEARNER_SECRET_SENTINEL"), false);
+			assert.equal(portalText.includes("TUTOR_PROSE_SENTINEL"), false);
+			assert.equal(portalText.includes("QUESTION_SENTINEL?"), false);
+
+			// Shortcut must be ignored while synthesisLocked
+			const shortcutEvent = new window.Event(env.kbdEventForChat("open-session-structure"), { cancelable: true });
+			await env.act(async () => {
+				window.dispatchEvent(shortcutEvent);
+			});
+			assert.equal(shortcutEvent.defaultPrevented, false, "open-session-structure shortcut must be ignored while locked");
+
+			// Explicit defer unlocks both chip and SessionStructureTab
+			const deferBtn = doc.querySelector<HTMLButtonElement>('[data-testid="synthesis-defer-button"]');
+			assert.ok(deferBtn, "SynthesisGate defer button should render");
+			await env.fixture.click(deferBtn);
+			await env.act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+
+			assert.equal(chip.disabled, false, "Structure chip should re-enable after defer");
+			assert.equal(Boolean(doc.querySelector('[data-testid="session-structure-synthesis-veil"]')), false);
+			const restoredPanel = doc.querySelector<HTMLElement>("[data-session-structure]");
+			assert.ok(restoredPanel, "SessionStructureTab should restore after defer");
+			assert.ok(restoredPanel.textContent?.includes("HAPPENS_BEFORE_HEADING_SENTINEL"));
+		} finally {
+			await env.cleanup();
+		}
+	});
+
+	it("Fixture 5: preserves upstream SessionStructureTab verbatim when initialAdhdMode is false", async () => {
+		const env = await mountChatForVeil({
+			chatId: "veil_adhd_off",
+			initialAdhdMode: false,
+			initialMission: null,
+		});
+		try {
+			const doc = env.fixture.document;
+			const chip = doc.querySelector<HTMLButtonElement>('[data-testid="session-structure-chip"]');
+			assert.ok(chip);
+			assert.equal(chip.disabled, false);
+
+			await env.fixture.click(chip);
+			const panel = doc.querySelector<HTMLElement>("[data-session-structure]");
+			assert.ok(panel, "SessionStructureTab must render normally when adhdMode is false");
+			assert.equal(Boolean(doc.querySelector('[data-testid="session-structure-synthesis-veil"]')), false);
+			assert.ok(panel.textContent?.includes("HAPPENS_BEFORE_HEADING_SENTINEL"));
+		} finally {
+			await env.cleanup();
+		}
+	});
+
+	it("Fixture 6: keeps Structure chip and synthesis veil unmounted in practice sessions regardless of adhdMode", async () => {
+		for (const initialAdhdMode of [false, true]) {
+			const env = await mountChatForVeil({
+				chatId: `veil_practice_${initialAdhdMode}`,
+				kind: "practice",
+				initialAdhdMode,
+				initialMission: null,
+			});
+			try {
+				const doc = env.fixture.document;
+				assert.equal(doc.querySelector('[data-testid="session-structure-chip"]'), null);
+				assert.equal(doc.querySelector("[data-session-structure]"), null);
+				assert.equal(Boolean(doc.querySelector('[data-testid="session-structure-synthesis-veil"]')), false);
+			} finally {
+				await env.cleanup();
+			}
+		}
+	});
+
+	it("Fixture 7: blocks opening SessionStructureTab via chip click or shortcut when mounted already synthesis_locked", async () => {
+		const started = missionCore.createMissionState({
+			chatId: "veil_initially_locked",
+			targetText: "Volatile semantics",
+			durationMs: 900_000,
+			nowMs: 1_000,
+		});
+		assert.equal(started.ok, true);
+		const locked = missionCore.triggerWrapAndRecall(started.state, 2_000);
+
+		const env = await mountChatForVeil({
+			chatId: "veil_initially_locked",
+			initialAdhdMode: true,
+			initialMission: locked,
+		});
+		try {
+			const doc = env.fixture.document;
+			await env.act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+
+			const chip = doc.querySelector<HTMLButtonElement>('[data-testid="session-structure-chip"]');
+			assert.ok(chip);
+			assert.equal(chip.disabled, true, "Structure chip must be disabled on initial synthesis_locked mount");
+
+			await env.fixture.click(chip);
+			assert.equal(Boolean(doc.querySelector("[data-session-structure]")), false);
+
+			const shortcutEvent = new window.Event(env.kbdEventForChat("open-session-structure"), { cancelable: true });
+			await env.act(async () => {
+				window.dispatchEvent(shortcutEvent);
+			});
+			assert.equal(shortcutEvent.defaultPrevented, false);
+			assert.equal(Boolean(doc.querySelector("[data-session-structure]")), false);
+		} finally {
+			await env.cleanup();
+		}
+	});
+});

@@ -1915,24 +1915,26 @@ export function Chat({
 	useEffect(() => {
 		const shortcut = kbdEventForChat("open-session-structure");
 		const onShortcut = (event: Event) => {
+			if (synthesisLocked) return;
 			const opener = structureButtonRef.current;
 			if (opener && !opener.disabled && isInteractionScopeEligible(opener, controller) && openStructure(opener, true)) event.preventDefault();
 		};
 		window.addEventListener(shortcut, onShortcut);
 		return () => window.removeEventListener(shortcut, onShortcut);
-	}, [controller, openStructure]);
+	}, [controller, openStructure, synthesisLocked]);
 	const [structureFilters, setStructureFilters] = useState<StructureOptions>({
 		headings: true, subheadings: false, learner: true, prose: false, questions: true, demos: false,
 	});
 	const structureOpen = structurePanel.root !== null;
-	const overviewId = useCallback((source: LhViewMessage | LhViewPart) => structureOpen ? transcriptIds.entry(source, "overview") : undefined, [structureOpen, transcriptIds]);
+	const overviewId = useCallback((source: LhViewMessage | LhViewPart) => structureOpen && !synthesisLocked ? transcriptIds.entry(source, "overview") : undefined, [structureOpen, synthesisLocked, transcriptIds]);
 	const followStructure = useCallback((destination: OverviewDestination) => {
+		if (synthesisLocked) return;
 		const context = scrollContextRef.current;
 		const transcript = context?.scrollRef.current;
 		if (!context || !transcript) return;
 		const target = resolveOverviewTarget(transcript, destination);
 		if (target) jumpToSessionTarget(target, transcript, context);
-	}, []);
+	}, [synthesisLocked]);
 	const transcriptPluginActions = useMemo((): TranscriptPluginActionScope | undefined => {
 		if (!pluginManager || !surfaceTarget) return;
 		const actions = pluginSnapshot.plugins.flatMap(plugin => plugin.phase === "active" && plugin.info.enabled
@@ -2335,8 +2337,8 @@ export function Chat({
 					{kind !== "practice" && (
 						<Hint label="Open session structure" side="bottom">
 							<button ref={structureButtonRef} type="button" data-testid="session-structure-chip" aria-label="Session structure" aria-expanded={structurePanel.shown}
-								disabled={!surfaceTarget} onClick={event => structurePanel.open(event.currentTarget)}
-								className={cn("lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors disabled:cursor-default",
+								disabled={!surfaceTarget || synthesisLocked} onClick={event => { if (!synthesisLocked) structurePanel.open(event.currentTarget); }}
+								className={cn("lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors disabled:cursor-default disabled:opacity-50",
 									structurePanel.shown ? "border-border bg-accent text-foreground" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground")}>
 								<ListTreeIcon className="size-3.5 text-primary" aria-hidden />
 								Structure
@@ -2679,9 +2681,23 @@ export function Chat({
 					/>
 				</SideThreadPanel>
 			)} />
-			{structurePanel.root && createPortal(<SessionStructureTab visible={structurePanel.shown} messages={messages} sideEntries={sideEntries}
-				phaseTimeline={phases} overviewId={overviewId} plan={planTree} filters={structureFilters}
-				onFilters={setStructureFilters} onJump={followStructure} />, structurePanel.root)}
+			{structurePanel.root && createPortal(
+				synthesisLocked ? (
+					<div
+						data-testid="session-structure-synthesis-veil"
+						role="status"
+						className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted-foreground"
+					>
+						<p className="font-medium text-foreground">Session structure hidden during synthesis recall</p>
+						<p className="text-xs">Complete or defer the Screen-Off Synthesis Gate to restore the outline.</p>
+					</div>
+				) : (
+					<SessionStructureTab visible={structurePanel.shown} messages={messages} sideEntries={sideEntries}
+						phaseTimeline={phases} overviewId={overviewId} plan={planTree} filters={structureFilters}
+						onFilters={setStructureFilters} onJump={followStructure} />
+				),
+				structurePanel.root,
+			)}
 		</div>
 		</CitationActionsContext.Provider>
 		</SavedDispatchReturnsContext.Provider>
