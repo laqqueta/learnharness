@@ -41,6 +41,7 @@ import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
 	MODEL_SLOTS,
+	isActiveLlmProvider,
 	type BackgroundModelRole,
 	type ModelSlotName,
 	type ModelsSettings,
@@ -81,8 +82,11 @@ function connectionProviderIds(): string[] {
 /** First-paint picker display only. Do not fetch a connection catalog or use
  * this snapshot as permission to send; the client still reads the record. */
 export function firstComposerModel(models: ModelsSettings | undefined, session?: ChatSettings) {
-	const model = session?.model ?? models?.strong?.model;
-	const thinkingLevel = session?.thinkingLevel ?? models?.strong?.thinkingLevel;
+	const sessionModel = session?.model && isActiveLlmProvider(session.model.provider) ? session.model : undefined;
+	const slotModel = models?.strong?.model && isActiveLlmProvider(models.strong.model.provider) ? models.strong.model : undefined;
+	const fallback = !sessionModel && !slotModel ? effectiveSettings().models.strong : null;
+	const model = sessionModel ?? slotModel ?? (fallback ? { provider: fallback.provider, id: fallback.id } : undefined);
+	const thinkingLevel = session?.thinkingLevel ?? models?.strong?.thinkingLevel ?? fallback?.thinkingLevel;
 	const entry = model && connectionModel(model.provider, model.id);
 	return { model, thinkingLevel, levels: entry ? getSupportedThinkingLevels(entry) : undefined };
 }

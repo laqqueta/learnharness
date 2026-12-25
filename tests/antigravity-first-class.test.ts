@@ -28,10 +28,12 @@ const { ANTIGRAVITY_MINIMUM_VERSION } = await import("../src/core/contracts/anti
 const { antigravityInstallationResponse } = await import("../src/server/antigravity.ts");
 const { antigravityAvailable, antigravityDiscoveryNeeded, setAntigravityBinaryLookup } = await import("../src/server/antigravity-config.ts");
 const { effectiveSettings } = await import("../src/server/stores.ts");
-const { catalogProviders, modelCatalogHttp } = await import("../src/server/model-catalog.ts");
+const { catalogProviders, firstComposerModel, modelCatalogHttp } = await import("../src/server/model-catalog.ts");
 const { batchTranscriptionPost } = await import("../src/server/batch-stt.ts");
 const { POST: postModels } = await import("../app/api/models/route.ts");
+const { POST: postChats } = await import("../app/api/chats/route.ts");
 const { PUT: putSettingsSection } = await import("../app/api/settings/[section]/route.ts");
+const { stores } = await import("../src/server/stores.ts");
 const { SETTINGS_FILE } = await import("../config.ts");
 
 const STATE_KEY = Symbol.for("lh.antigravity.catalog-state");
@@ -298,5 +300,36 @@ describe("T3: always-on Antigravity, CSRF guard, ephemeral auto-seeding & repurp
 			{ params: Promise.resolve({ section: "claudeCode" }) },
 		);
 		assert.ok([400, 404].includes(putCc.status), `expected 400 or 404, got ${putCc.status}`);
+	});
+
+	it("POST /api/chats and firstComposerModel ignore retired provider pins and use auto-seeded Antigravity slots", async () => {
+		fs.writeFileSync(SETTINGS_FILE, JSON.stringify({
+			version: 1,
+			models: { strong: { model: { provider: "openrouter", id: "legacy-model" } } },
+		}));
+		const retiredRes = await postChats(new Request("http://localhost:3000/api/chats", {
+			method: "POST",
+			body: JSON.stringify({ title: "Legacy check" }),
+			headers: { "content-type": "application/json" },
+		}));
+		assert.equal(retiredRes.status, 200);
+		const retiredBody = await retiredRes.json() as { id: string };
+		assert.equal(stores.chatStore.getChat(retiredBody.id)?.settings?.model, undefined);
+		assert.equal(firstComposerModel({ strong: { model: { provider: "openrouter", id: "legacy-model" } } }).model, undefined);
+
+		const cleanup = mockAvailableAntigravity([makeAntigravityModel("ag-pro", "AG Pro", ["text"])]);
+		try {
+			const seededRes = await postChats(new Request("http://localhost:3000/api/chats", {
+				method: "POST",
+				body: JSON.stringify({ title: "Seeded check" }),
+				headers: { "content-type": "application/json" },
+			}));
+			assert.equal(seededRes.status, 200);
+			const seededBody = await seededRes.json() as { id: string };
+			assert.deepEqual(stores.chatStore.getChat(seededBody.id)?.settings?.model, { provider: "antigravity", id: "ag-pro" });
+			assert.deepEqual(firstComposerModel({ strong: { model: { provider: "openrouter", id: "legacy-model" } } }).model, { provider: "antigravity", id: "ag-pro" });
+		} finally {
+			cleanup();
+		}
 	});
 });
