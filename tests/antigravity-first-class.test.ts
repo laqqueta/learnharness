@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, describe, it } from "node:test";
-import { normalizeContext, type Api, type Model } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, fauxAssistantMessage, normalizeContext, type Api, type Model } from "@earendil-works/pi-ai";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-ag-first-class-"));
 const dataDir = path.join(tmp, "data");
@@ -33,6 +33,9 @@ const { batchTranscriptionPost } = await import("../src/server/batch-stt.ts");
 const { POST: postModels } = await import("../app/api/models/route.ts");
 const { POST: postChats } = await import("../app/api/chats/route.ts");
 const { PUT: putSettingsSection } = await import("../app/api/settings/[section]/route.ts");
+const { handleChatRequest } = await import("../src/server/chat-handler.ts");
+const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
+const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { SETTINGS_FILE } = await import("../config.ts");
 
@@ -331,5 +334,58 @@ describe("T3: always-on Antigravity, CSRF guard, ephemeral auto-seeding & repurp
 		} finally {
 			cleanup();
 		}
+	});
+
+	it("cold-start chat request awaits Antigravity discovery and auto-seeds unset sessions without mutating settings.json", async () => {
+		const fakeAgy = path.join(tmp, "fake-cold-agy.cjs");
+		fs.writeFileSync(fakeAgy, `#!${process.execPath}
+const readline = require("node:readline");
+if (process.argv.includes("--version")) {
+	process.stdout.write("${ANTIGRAVITY_MINIMUM_VERSION}\\n");
+	process.exit(0);
+}
+const rl = readline.createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+rl.on("line", (line) => {
+	const { id, method } = JSON.parse(line);
+	if (method === "initialize") send({ jsonrpc: "2.0", id, result: { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "${ANTIGRAVITY_MINIMUM_VERSION}" }, agentCapabilities: { promptCapabilities: { image: true }, mcpCapabilities: { http: true }, sessionCapabilities: { close: {} } } } });
+	else if (method === "session/new") send({ jsonrpc: "2.0", id, result: { sessionId: "cold-seed-session", configOptions: [{ id: "model", type: "select", currentValue: "ag-cold-pro", options: [{ value: "ag-cold-pro", name: "AG Cold Pro" }] }] } });
+	else if (method === "session/set_config_option") send({ jsonrpc: "2.0", id, result: { configOptions: [{ id: "model", type: "select", currentValue: "ag-cold-pro", options: [{ value: "ag-cold-pro", name: "AG Cold Pro" }] }] } });
+	else if (method === "session/close") { send({ jsonrpc: "2.0", id, result: {} }); process.exit(0); }
+});
+`, { mode: 0o755 });
+		setAntigravityBinaryLookup(() => fakeAgy);
+		assert.equal(antigravityAvailable(), false);
+		assert.equal(antigravityDiscoveryNeeded(), true);
+		const chat = stores.chatStore.createChat("Cold auto-seed chat");
+		let resolvedModel: { provider: string; id: string } | undefined;
+		const res = await handleChatRequest(
+			new Request("http://localhost:3000/api/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ chatId: chat.id, input: { type: "text", text: "Hello" } }),
+			}),
+			(opts) => {
+				resolvedModel = { provider: opts.engine!.model.provider, id: opts.engine!.model.id };
+				return createTeacherAgent(undefined, {
+					...opts,
+					engine: {
+						...opts.engine!,
+						model: { ...opts.engine!.model, provider: "synthetic-cold-loop" },
+						streamFn: () => {
+							const stream = createAssistantMessageEventStream();
+							const msg = { ...fauxAssistantMessage("Cold auto-seeded reply"), provider: "antigravity", api: ANTIGRAVITY_API as Api, model: "ag-cold-pro" };
+							queueMicrotask(() => { stream.push({ type: "done", reason: "stop", message: msg }); stream.end(msg); });
+							return stream;
+						},
+					},
+				});
+			},
+		);
+		assert.equal(res.status, 200);
+		const turn = runningTurn(chat.id);
+		if (turn) await new Response(turn.subscribe()).text();
+		assert.deepEqual(resolvedModel, { provider: "antigravity", id: "ag-cold-pro" });
+		assert.equal(fs.existsSync(SETTINGS_FILE), false, "cold auto-seed must not mutate settings.json on disk");
 	});
 });

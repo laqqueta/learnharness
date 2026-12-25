@@ -8,7 +8,7 @@ The numerator is the latest qualifying completed conversation response's native 
 
 Antigravity is the exception: ACP prompt usage can be cumulative across many tool steps. Its numerator uses the separately reported `usage_update.used` context occupancy, recorded as optional `cliContextUsed` message metadata. Cumulative usage remains intact for accounting. An absent or invalid occupancy report does not supply a new measurement, including on older saved records.
 
-The denominator follows the selected model's catalog limit. Custom models use their pinned/reported/fallback budget. Claude Code and Antigravity instead use a valid CLI-reported effective budget for this session's matching model, which may be lower because of CLI auto-compaction. Missing limits remain unknown, not invented.
+The denominator follows the selected model's catalog limit. Antigravity instead uses a valid CLI-reported effective budget for this session's matching model, which may be lower because of CLI auto-compaction. Missing limits remain unknown, not invented.
 
 Changing models keeps the numerator but does not borrow another model's CLI budget. Successful compaction invalidates earlier measurements: `? / maximum` remains until a new qualifying response; CLI budget metadata is invalidated too.
 
@@ -33,11 +33,9 @@ Under **Settings → Agent → Models → Show advanced settings**, each Strong/
 | Short retention | Pass Pi's `short` preference. |
 | Long retention | Pass Pi's `long` preference; cache writes may cost more. |
 
-These are **provider-dependent preferences**, not fixed-duration or cache-hit promises. Some adapters ignore them, subscription transports may omit them, and custom endpoints may reject unsupported parameters. LearnHarness does not retry with a different preference.
+These are **provider-dependent preferences**, not fixed-duration or cache-hit promises. Some adapters ignore them, and LearnHarness does not retry with a different preference.
 
 Sessions inherit Strong's retention preference while keeping their own model choices. Background roles inherit their assigned slot's preference, even with a model override; summarization uses the conversation preference. Changes apply at the next model request, including an existing loop, without altering an in-flight call or issuing warm-up calls. Explicit choices override Pi's retention environment preference; Pi default removes the explicit choice.
-
-For supported Anthropic routes, Short/Long map to five minutes/one hour, with cache writes costing 1.25×/2× ordinary input; reads use discounted cache-read pricing. Longer retention can help across pauses but cost more for a single call or short job. Other providers differ. Consult [Anthropic caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) and [OpenAI caching](https://developers.openai.com/api/docs/guides/prompt-caching) for current mappings/prices.
 
 ## Spending
 
@@ -45,13 +43,10 @@ The server uses Pi AI's catalog and public `calculateCost`; the browser receives
 
 | Route | Meaning |
 | --- | --- |
-| API providers | Dollar estimates when catalog model and required usage detail are available. |
-| Built-in subscription connections | Labelled plan usage through explicit logical provider IDs, not API dollars. |
-| [Claude Code](claude-code.md) | CLI tokens retained; dollar costs unpriced. CLI result-line dollar totals are not imported; routing/billing belongs to the CLI. |
-| [Antigravity](antigravity-acp.md) | Native ACP prompt usage retained; dollar costs unpriced. Antigravity manages subscription allowances. |
-| [Custom/local endpoints](custom-providers.md) | Tokens retained; unknown/unpriced costs, not $0. No rate editor. |
+| DeepSeek API (`deepseek`) | Dollar estimates when catalog model and required usage detail are available. |
+| [Antigravity (ACP)](antigravity-acp.md) | Native ACP prompt usage retained; dollar costs unpriced. Antigravity manages CLI billing and allowances. |
 
-Mixed sessions sum known API estimates and retain subscription/CLI labels. Unpriced turns remain unpriced, not free. Summarizer spending counts under the same rules but does not populate the conversation meter.
+Mixed sessions sum known API estimates and retain CLI labels. Unpriced turns remain unpriced, not free. Summarizer spending counts under the same rules but does not populate the conversation meter.
 
 Saved input counts are Pi-normalized **fresh input**, disjoint from cache buckets; do not subtract cached reads again. Old records missing a cache-write retention split, or tier-priced multi-call jobs missing per-call detail, stay unpriced where that detail could change the result. They are not reconstructed from aggregates. Flat-rate historical jobs can remain priceable with sufficient counts.
 

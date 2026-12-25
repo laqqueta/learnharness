@@ -75,6 +75,7 @@ import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
+import { antigravityDiscoveryNeeded } from "./antigravity-config.ts";
 import { emit } from "../core/events.ts";
 import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS } from "../core/pending.ts";
@@ -177,8 +178,12 @@ const jobRunner = createJobRunner({
 	// undefined and the runner refuses the spawn honestly.
 	engineFor: (role) =>
 		resolveEngine(role),
-	prepareEngine: (role) => resolveStageProvider(role) === ANTIGRAVITY_PROVIDER
-		? refreshConnectionCatalog(ANTIGRAVITY_PROVIDER) : undefined,
+	prepareEngine: (role) => {
+		const provider = resolveStageProvider(role);
+		return provider === ANTIGRAVITY_PROVIDER || (!provider && antigravityDiscoveryNeeded())
+			? refreshConnectionCatalog(ANTIGRAVITY_PROVIDER)
+			: undefined;
+	},
 	// Key-presence gate (provider-key interlude, 2026-09-25): the runner
 	// reads the resolved engine's provider and asks THIS check (the agent
 	// layer may not read the key store); a missing key refuses the spawn
@@ -200,10 +205,10 @@ export const extraction = createExtractionPipeline({
 	stageProvider: (role) => resolveStageProvider(role),
 	prepareStages: () => {
 		const providers = [resolveStageProvider("extractor"), resolveStageProvider("auditor")];
-		// Do not contact a catalog when one stage has no configured model.
-		if (providers.some((provider) => !provider)) return undefined;
-		if (!providers.includes(ANTIGRAVITY_PROVIDER)) return undefined;
-		return refreshConnectionCatalog(ANTIGRAVITY_PROVIDER);
+		if (providers.includes(ANTIGRAVITY_PROVIDER) || (providers.some((provider) => !provider) && antigravityDiscoveryNeeded())) {
+			return refreshConnectionCatalog(ANTIGRAVITY_PROVIDER);
+		}
+		return undefined;
 	},
 	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
 	// role override → slot → NOTHING — read FRESH per stage call; an empty
@@ -407,8 +412,13 @@ export async function handleChatInput(
 	// Placement is deliberate: BEFORE beginTurn (no liveness effects), the
 	// write-ahead persist (nothing durable changes), and every downstream
 	// resolution (jobs/extraction gate per-need on their own tiers).
-	const effective = effectiveSettings();
-	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
+	let effective = effectiveSettings();
+	let conversation = resolveConversationSpec(record.settings, effective.models.strong);
+	if (!conversation && antigravityDiscoveryNeeded()) {
+		await refreshConnectionCatalog(ANTIGRAVITY_PROVIDER);
+		effective = effectiveSettings();
+		conversation = resolveConversationSpec(record.settings, effective.models.strong);
+	}
 	if (!conversation) {
 		const envelope = modelsNotConfigured(["strong"]);
 		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);

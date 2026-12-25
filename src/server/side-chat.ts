@@ -24,6 +24,7 @@ import { effectiveSettings, stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
+import { antigravityDiscoveryNeeded } from "./antigravity-config.ts";
 import { awaitCompaction } from "./compaction.ts";
 
 export type SideStreamEvent =
@@ -413,7 +414,11 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 }
 
 async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Response> {
-	const spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings(), effectiveSettings().models.strong);
+	let spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings(), effectiveSettings().models.strong);
+	if (!spec && antigravityDiscoveryNeeded()) {
+		await refreshConnectionCatalog(ANTIGRAVITY_PROVIDER);
+		spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings(), effectiveSettings().models.strong);
+	}
 	if (!spec) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
 	if (spec.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(spec.provider);
 	if (!providerKeyPresent(spec.provider)) return Response.json(providerKeyMissingEnvelope(spec.provider, ["strong"]), { status: 503 });
