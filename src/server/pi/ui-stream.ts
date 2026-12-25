@@ -1,6 +1,5 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
 import { ToolCallIdUniquifier } from "./call-ids.ts";
-import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
 import type { SupervisorTurnGate } from "../supervisor-gate.ts";
 import type { PolicyViolation } from "../../core/supervisor/policy-gate.ts";
@@ -76,10 +75,9 @@ export type TurnWireEvent =
 	| { type: "error"; errorText: string };
 
 export interface PiTurnSpec {
-	/** Fresh reference cargo for an already-selected native run, including
-	 * an admission-recovery run. This hook never schedules a run itself. */
+	/** Fresh reference cargo for an already-selected native run.
+	 * This hook never schedules a run itself. */
 	beforeCycle?: () => void;
-	requestCycle?: ChatGPTRequestCycle;
 	/** The per-turn agent (stateless engine — built from the record). */
 	agent: Agent;
 	/** The handler's error-masking policy for LOOP-level failures (the
@@ -134,7 +132,7 @@ export interface PiTurnHandle {
 }
 
 export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
-	const { agent, onError, onFinish, onSettleError, onSettleFailure, usedToolCallIds, updateFlushMs = 100, requestCycle, supervisorGate } = spec;
+	const { agent, onError, onFinish, onSettleError, onSettleFailure, usedToolCallIds, updateFlushMs = 100, supervisorGate } = spec;
 	const uniquifier = usedToolCallIds ? new ToolCallIdUniquifier(usedToolCallIds) : undefined;
 	const questions = pluginQuestionLedgerFor(agent);
 	const gateActive = Boolean(supervisorGate?.enabled);
@@ -446,78 +444,65 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			closeAll();
 		}
 	};
-	requestCycle?.bindRelease(handle);
 	agent.subscribe((event) => {
-		if (!requestCycle?.hold(event)) handle(event);
+		handle(event);
 	});
 
 	void (async () => {
 		try {
-			do {
-				spec.beforeCycle?.();
-				await agent.continue();
-				// Principle-4 single auto-revision + refusal fallback (ADR-002):
-				if (gateActive && supervisorGate && gateState.pendingRevision && !sawAbort) {
-					const rev = gateState.pendingRevision;
-					gateState.pendingRevision = null;
-					gateState.revisionAttempts += 1;
-					gateState.inRevisionPass = true;
-					gateState.revisionSawAssistantEnd = false;
-					const promptMsg = {
-						role: "user",
-						content: [{ type: "text", text: supervisorGate.revisionPrompt(rev.violations) }],
-						timestamp: Date.now(),
-					} as AgentMessage;
-					syntheticRevisionMessages.add(promptMsg);
-					agent.state.messages = [...agent.state.messages, promptMsg];
+			spec.beforeCycle?.();
+			await agent.continue();
+			// Principle-4 single auto-revision + refusal fallback (ADR-002):
+			if (gateActive && supervisorGate && gateState.pendingRevision && !sawAbort) {
+				const rev = gateState.pendingRevision;
+				gateState.pendingRevision = null;
+				gateState.revisionAttempts += 1;
+				gateState.inRevisionPass = true;
+				gateState.revisionSawAssistantEnd = false;
+				const promptMsg = {
+					role: "user",
+					content: [{ type: "text", text: supervisorGate.revisionPrompt(rev.violations) }],
+					timestamp: Date.now(),
+				} as AgentMessage;
+				syntheticRevisionMessages.add(promptMsg);
+				agent.state.messages = [...agent.state.messages, promptMsg];
 
-					let revisionFailed = false;
-					try {
-						await agent.continue();
-					} catch {
-						revisionFailed = true;
-					}
-					gateState.inRevisionPass = false;
+				let revisionFailed = false;
+				try {
+					await agent.continue();
+				} catch {
+					revisionFailed = true;
+				}
+				gateState.inRevisionPass = false;
 
-					if (revisionFailed || !gateState.revisionSawAssistantEnd) {
-						// Provider refused revision #1 (e.g., Claude Code Issue #474) or returned empty/error:
-						// deterministically redact the original draft and settle cleanly without hanging.
-						rejectedDraftMessages.delete(rev.rawMessage);
-						const redactedRaw = supervisorGate.redactMessage(rev.rawMessage, rev.violations);
-						const redactedWire = supervisorGate.redactMessage(rev.wireMessage, rev.violations);
-						replaceStateMessage(rev.rawMessage, redactedRaw);
-						supervisorGate.reportTelemetry({
-							chatId: supervisorGate.chatId,
-							rungCeiling: supervisorGate.rungCeiling,
-							turnIndex: supervisorGate.turnIndex,
-							revisionAttempted: true,
-							fallbackApplied: true,
-							refusalRecovered: true,
-							violations: rev.violations,
-						});
-						send({ type: "message_end", message: redactedWire } as TurnWireEvent);
-						if (!settled) {
-							send({ type: "agent_end", messages: stripGateArtifacts(agent.state.messages) } as TurnWireEvent);
-							settleWith();
-							closeAll();
-						}
-						break;
-					} else if (!settled && !requestCycle) {
+				if (revisionFailed || !gateState.revisionSawAssistantEnd) {
+					// Provider refused revision #1 or returned empty/error:
+					// deterministically redact the original draft and settle cleanly without hanging.
+					rejectedDraftMessages.delete(rev.rawMessage);
+					const redactedRaw = supervisorGate.redactMessage(rev.rawMessage, rev.violations);
+					const redactedWire = supervisorGate.redactMessage(rev.wireMessage, rev.violations);
+					replaceStateMessage(rev.rawMessage, redactedRaw);
+					supervisorGate.reportTelemetry({
+						chatId: supervisorGate.chatId,
+						rungCeiling: supervisorGate.rungCeiling,
+						turnIndex: supervisorGate.turnIndex,
+						revisionAttempted: true,
+						fallbackApplied: true,
+						refusalRecovered: true,
+						violations: rev.violations,
+					});
+					send({ type: "message_end", message: redactedWire } as TurnWireEvent);
+					if (!settled) {
 						send({ type: "agent_end", messages: stripGateArtifacts(agent.state.messages) } as TurnWireEvent);
 						settleWith();
 						closeAll();
 					}
+				} else if (!settled) {
+					send({ type: "agent_end", messages: stripGateArtifacts(agent.state.messages) } as TurnWireEvent);
+					settleWith();
+					closeAll();
 				}
-				if (!requestCycle) break;
-				const denied = requestCycle.deniedBeforeDispatch;
-				const locallyRejected = requestCycle.locallyRejected;
-				const outcome = requestCycle.finishNativeCycle(agent.state.messages);
-				if (denied || locallyRejected) agent.state.messages = outcome.messages;
-				if (outcome.action !== "resumeForeground") {
-					handle({ type: "agent_end", messages: [...agent.state.messages] });
-					break;
-				}
-			} while (!sawAbort);
+			}
 		} catch (err) {
 			// A loop-level failure (not a provider error — those ride the
 			// stream as stopReason "error"): surface, close, persist. If the
@@ -587,7 +572,6 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 		abort() {
 			if (settled) return;
 			sawAbort = true;
-			requestCycle?.abort();
 			agent.abort();
 		},
 	};

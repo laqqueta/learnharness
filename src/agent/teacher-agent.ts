@@ -12,7 +12,6 @@ import {
 	type StreamFunction,
 	type Usage,
 } from "@earendil-works/pi-ai";
-import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
 import { effectivePromptSegments, SAVED_SESSION_EVIDENCE_SEGMENT } from "./prompt-segments.ts";
@@ -37,8 +36,7 @@ import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
-import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
-import { usageWasAdmitted } from "./subscription-request-cycle.ts";
+import { usageWasAdmitted } from "./usage-admission.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
 
 /**
@@ -116,7 +114,6 @@ export interface AgentBuildOptions {
 	/** Model + stream function — tests inject a scripted faux engine. */
 	engine?: PiEngine;
 	callPurpose?: { background: boolean };
-	requestCycle?: ChatGPTRequestCycle;
 	/** Native session cache authority remains with the server-owned record. */
 	acpResume?: Pick<AcpFrontendOptions, "resume" | "invalidateResume" | "historyHandoff">;
 	/** Tentative context is consumed only when the native prompt was sent. */
@@ -234,13 +231,8 @@ function isEmptyLengthResponse(message: AssistantMessage): boolean {
 	);
 }
 
-function emptyLengthErrorMessage(model: Model<Api>): string {
-	// The engine's model metadata is not necessarily the limit used by the
-	// provider for this call (custom endpoint pins can change mid-run).
-	const customGuidance = model.provider === CUSTOM_PROVIDER.id
-		? " Check the model's maximum output in Settings → Providers → Custom endpoint."
-		: "";
-	return `The model hit an output limit before this response produced a reply. Lower the thinking level if supported.${customGuidance} If Retry isn't available, send a new message to continue.`;
+function emptyLengthErrorMessage(_model: Model<Api>): string {
+	return "The model hit an output limit before this response produced a reply. Lower the thinking level if supported. If Retry isn't available, send a new message to continue.";
 }
 
 function normalizeEmptyLengthResponse(message: AssistantMessage, model: Model<Api>): AssistantMessage {
@@ -431,12 +423,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 				if (automatic) opts.callPurpose.background = true;
 				else if (learner) opts.callPurpose.background = false;
 			}
-			opts.requestCycle?.prepare(request);
-			try { opts.validateContext?.(request.context.messages); }
-			catch (error) {
-				opts.requestCycle?.rejectLocalRequest();
-				throw error;
-			}
+			opts.validateContext?.(request.context.messages);
 		},
 	}, {
 		chatId: opts.chatId, onUsage: opts.onUsage, runAcp: opts.runAcp, ...opts.acpResume,
@@ -458,7 +445,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			if (event.type === "message_end" && event.message.role === "assistant" && "usage" in event.message) {
 				// A cancelled call is not a billed step (partial/estimated
 				// usage on an aborted message is not money spent).
-				if (event.message.stopReason === "aborted" || !usageWasAdmitted(event.message.usage) || (opts.requestCycle && !opts.requestCycle.acceptsUsage(event.message))) return;
+				if (event.message.stopReason === "aborted" || !usageWasAdmitted(event.message.usage)) return;
 				opts.onUsage!(event.message.usage);
 			}
 		});

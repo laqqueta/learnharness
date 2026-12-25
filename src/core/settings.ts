@@ -31,15 +31,21 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { CacheRetention } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
-import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
+import { isDictationLanguage, isDictationEngineId, type DictationEngineId, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
+
+/** Active LLM providers supported by the runtime (Antigravity primary + DeepSeek secondary). */
+export const ACTIVE_LLM_PROVIDERS = [ANTIGRAVITY_PROVIDER, "deepseek"] as const;
+export type ActiveLlmProviderId = (typeof ACTIVE_LLM_PROVIDERS)[number];
+export function isActiveLlmProvider(provider: string | undefined): provider is ActiveLlmProviderId {
+	return provider === ANTIGRAVITY_PROVIDER || provider === "deepseek";
+}
 
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump. */
@@ -159,7 +165,7 @@ export interface ProviderKeyMissing {
 	error: string;
 	/** The machine discriminator the client switches on. */
 	code: typeof PROVIDER_KEY_MISSING_CODE;
-	/** The provider whose key is gone, e.g. "openrouter". */
+	/** The provider whose key is gone, e.g. "deepseek". */
 	provider: string;
 	/** Which slot tiers the refused action resolves to that provider. */
 	slots: ModelSlotName[];
@@ -169,16 +175,14 @@ export interface ProviderKeyMissing {
 const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Providers";
 /** The tail before the section was renamed; job records saved then still carry it. */
 const LEGACY_PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
-const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
-const ANTIGRAVITY_UNAVAILABLE = "Antigravity (ACP) is unavailable. Enable and set it up in Settings → Providers.";
+const ANTIGRAVITY_UNAVAILABLE = "Antigravity (ACP) is unavailable. Check your Antigravity setup in Settings → Providers.";
+const LEGACY_ANTIGRAVITY_UNAVAILABLE = "Antigravity (ACP) is unavailable. Enable and set it up in Settings → Providers.";
 export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
 	const label = AUTH_PROVIDER_KEYS.find((p) => p.id === provider)?.label ?? provider;
 	return {
-		error: provider === CLAUDE_CODE_PROVIDER
-			? CLAUDE_CODE_UNAVAILABLE
-			: provider === ANTIGRAVITY_PROVIDER
-				? ANTIGRAVITY_UNAVAILABLE
-				: `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
+		error: provider === ANTIGRAVITY_PROVIDER
+			? ANTIGRAVITY_UNAVAILABLE
+			: `No ${label} ${PROVIDER_KEY_MISSING_TAIL}`,
 		code: PROVIDER_KEY_MISSING_CODE,
 		provider,
 		slots,
@@ -189,7 +193,12 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
  * scary-error) — the envelope's home module owns the string so the
  * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
-	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE || error === ANTIGRAVITY_UNAVAILABLE);
+	return !!error && (
+		error.endsWith(PROVIDER_KEY_MISSING_TAIL)
+		|| error.endsWith(LEGACY_PROVIDER_KEY_MISSING_TAIL)
+		|| error === ANTIGRAVITY_UNAVAILABLE
+		|| error === LEGACY_ANTIGRAVITY_UNAVAILABLE
+	);
 }
 /** The typed throw for in-process seams (extraction pipeline) — the
  * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
@@ -228,74 +237,6 @@ export interface ModelsSettings {
 	vision?: ModelSlot;
 }
 
-// ─── Custom OpenAI-compatible endpoint ───────────────────────────────────────
-// ONE user-configured OpenAI-compatible server (vLLM / Ollama / a proxy). It is
-// one more provider in the Keys list, keyed by a base URL instead of an env var.
-// NON-SECRET config only (base URL + discovered model ids); the API key is a
-// secret in the auth store, never here. Registered into pi-ai as a normal
-// provider (server/custom-provider.ts).
-
-/** Budget fallbacks only; custom endpoint pricing is unknown. */
-export const CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW = 8192;
-export const CUSTOM_MODEL_DEFAULT_MAX_TOKENS = 4096;
-
-/** Custom budgets accept every positive integer, including small output caps. */
-export const CUSTOM_MODEL_PIN_FLOOR = 1;
-
-/** One discovered custom model. `image`/`reasoning`/`context`/`maxTokens` are
- *  detected from the endpoint's /models metadata; anything it omits falls back
- *  to a default. */
-export interface CustomModel {
-	id: string;
-	/** Accepts image input (Vision-capable). Default false (text-only). */
-	image?: boolean;
-	/** Accepts a reasoning effort (thinking). Default false → the only
-	 *  thinking level is "off", exactly like a non-reasoning built-in. */
-	reasoning?: boolean;
-	/** Context window in tokens, from the endpoint. Absent → the default. */
-	context?: number;
-	/** Max output tokens, from the endpoint. Absent → the default. */
-	maxTokens?: number;
-}
-
-/** A user pin for one custom model: it beats what the endpoint publishes
- *  (owner ruling — explicit user intent wins; a local server's number is
- *  often wrong or absent). Absent field = no pin. `reasoning` is tri-state:
- *  true declares reasoning support, false removes that declaration, absent
- *  uses discovery. This is NOT a backend execution/disable switch. */
-export interface CustomModelOverride {
-	context?: number;
-	maxTokens?: number;
-	reasoning?: boolean;
-}
-
-/** The single custom endpoint's stored config (delta section). */
-export interface CustomProviderSettings {
-	/** Server-owned random authorization nonce; never a credential hash. */
-	credentialBindingId?: string;
-	/** Explicit authentication intent; never inferred from a saved key. */
-	authMode?: "keyless" | "apiKey";
-	/** Normalized base URL (see normalizeBaseUrl). Empty/absent = not configured. */
-	baseUrl?: string;
-	/** Models this endpoint offers: advertised ids merged with the typed
-	 *  manual ones (rewritten on connect; a failed probe keeps the same
-	 *  endpoint's last snapshot). */
-	models?: CustomModel[];
-	/** User pins keyed by model id — pure user intent, never rewritten by
-	 *  discovery, pruned on connect to the ids that connect offers. */
-	overrides?: Record<string, CustomModelOverride>;
-	/** Model ids the user typed by hand, for an endpoint that publishes no
-	 *  usable /models list. Kept apart from the snapshot so a reconnect can
-	 *  re-merge them after discovery refreshes. */
-	manualModels?: string[];
-}
-
-export function parseModelIds(raw: unknown): string[] {
-	const items = typeof raw === "string" ? raw.split(/[\s,]+/) : Array.isArray(raw) ? raw : [];
-	const ids = items.filter((v): v is string => typeof v === "string").map((v) => v.trim()).filter(Boolean);
-	return [...new Set(ids)];
-}
-
 /** Canonical base-URL form (single source): trims, requires absolute http(s),
  *  drops trailing slashes. Returns "" for anything invalid ("not configured"). */
 export function normalizeBaseUrl(raw: string): string {
@@ -312,21 +253,13 @@ export function normalizeBaseUrl(raw: string): string {
 	return url.toString().replace(/\/+$/, "");
 }
 
-/** THE single source of "is the custom endpoint usable?": a non-empty base URL.
- *  Key presence is deliberately excluded (keyless local servers are allowed). */
-export function customProviderUsable(
-	cp: CustomProviderSettings | undefined,
-): cp is CustomProviderSettings & { baseUrl: string } {
-	return Boolean(cp?.baseUrl);
-}
-
-/** First-run gate (model-slots wave, owner 2026-09-20): the app refuses
- *  to start chats until the user has actively picked all three slots —
- *  there ARE no defaults for 33 providers; a configured app is one whose
- *  models section carries a model in every slot. Thinking levels stay
- *  optional (absent = the resolved tier's budget). */
+/** First-run gate: true when all three slots carry an active LLM provider model. */
 export function slotsConfigured(models: ModelsSettings | undefined): boolean {
-	return Boolean(models?.strong?.model && models?.cheap?.model && models?.vision?.model);
+	return Boolean(
+		models?.strong?.model && isActiveLlmProvider(models.strong.model.provider)
+		&& models?.cheap?.model && isActiveLlmProvider(models.cheap.model.provider)
+		&& models?.vision?.model && isActiveLlmProvider(models.vision.model.provider),
+	);
 }
 
 /** Which slot a role draws from (model slots wave, 2026-09-20). Includes the
@@ -358,7 +291,6 @@ export interface DictationSettings {
 	language?: DictationLanguage;
 	customBaseUrl?: string;
 	customModel?: string;
-	groqModel?: GroqDictationModel;
 }
 
 export function sanitizeDictationSettings(raw: Record<string, unknown>): DictationSettings {
@@ -367,7 +299,6 @@ export function sanitizeDictationSettings(raw: Record<string, unknown>): Dictati
 	if (isDictationLanguage(raw.language)) result.language = raw.language;
 	if (typeof raw.customBaseUrl === "string" && raw.customBaseUrl.length <= 2048) result.customBaseUrl = normalizeBaseUrl(raw.customBaseUrl);
 	if (typeof raw.customModel === "string" && raw.customModel.length <= 256) result.customModel = raw.customModel.trim();
-	if (isGroqDictationModel(raw.groqModel)) result.groqModel = raw.groqModel;
 	return result;
 }
 
@@ -564,15 +495,9 @@ export interface UserSettings {
 	version: number;
 	general?: GeneralSettings;
 	dictation?: DictationSettings;
-	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
-	claudeCode?: { enabled?: boolean };
-	/** Explicit app-wide opt-in for Antigravity ACP CLI; absent/invalid is off. */
-	antigravity?: { enabled?: boolean };
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
-	/** The custom OpenAI-compatible endpoint (non-secret config only). */
-	customProvider?: CustomProviderSettings;
 	appearance?: AppearanceSettings;
 	graph?: GraphSettings;
 	compaction?: CompactionSettings;
@@ -616,7 +541,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
 	general: { autoUpdate: true },
-	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
+	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "" },
 	appearance: {
 		theme: "default",
 		background: null, // null = the active theme's background
@@ -718,80 +643,6 @@ function sanitizeModels(raw: Record<string, unknown>): ModelsSettings {
 		}
 		if (Object.keys(cleaned).length) out[slot] = cleaned;
 	}
-	return out;
-}
-
-/** A positive integer, or undefined — keeps only meaningful token counts. */
-function positiveInt(value: unknown): number | undefined {
-	return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
-}
-
-/** One pin, clamped up to the floor (clamp-never-reject on read). */
-function sanitizeCustomModelOverride(raw: unknown): CustomModelOverride | undefined {
-	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-	const rec = raw as Record<string, unknown>;
-	const out: CustomModelOverride = {};
-	const context = positiveInt(rec.context);
-	if (context) out.context = Math.max(CUSTOM_MODEL_PIN_FLOOR, context);
-	const maxTokens = positiveInt(rec.maxTokens);
-	if (maxTokens) out.maxTokens = Math.max(CUSTOM_MODEL_PIN_FLOOR, maxTokens);
-	if (typeof rec.reasoning === "boolean") out.reasoning = rec.reasoning;
-	return Object.keys(out).length ? out : undefined;
-}
-
-/** THE pins map + THE prune law: well-formed entries only, ids trimmed, and
- *  when `liveIds` is given every entry for a model the endpoint no longer
- *  advertises drops. POST passes the discovered ids, PATCH the stored list. */
-export function sanitizeCustomModelOverrides(
-	raw: unknown,
-	liveIds?: Iterable<string>,
-): Record<string, CustomModelOverride> {
-	const out: Record<string, CustomModelOverride> = {};
-	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return out;
-	const live = liveIds ? new Set(liveIds) : undefined;
-	for (const [key, value] of Object.entries(raw)) {
-		const id = key.trim();
-		if (!id || (live && !live.has(id))) continue;
-		const pin = sanitizeCustomModelOverride(value);
-		if (pin) Object.defineProperty(out, id, { value: pin, enumerable: true, configurable: true, writable: true });
-	}
-	return out;
-}
-
-/** The customProvider section: normalized base URL (invalid → dropped) and
- *  discovered models (ids trimmed, dupes/empties dropped; image kept only when
- *  true; token counts only as positive ints). Clamp-never-reject. */
-function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSettings {
-	const out: CustomProviderSettings = {};
-	if (typeof raw.credentialBindingId === "string" && /^[a-f0-9]{32}$/.test(raw.credentialBindingId)) out.credentialBindingId = raw.credentialBindingId;
-	if (raw.authMode === "keyless" || raw.authMode === "apiKey") out.authMode = raw.authMode;
-	if (typeof raw.baseUrl === "string") {
-		const base = normalizeBaseUrl(raw.baseUrl);
-		if (base) out.baseUrl = base;
-	}
-	if (Array.isArray(raw.models)) {
-		const byId = new Map<string, CustomModel>();
-		for (const m of raw.models) {
-			if (typeof m !== "object" || m === null) continue;
-			const rec = m as Record<string, unknown>;
-			if (typeof rec.id !== "string") continue;
-			const id = rec.id.trim();
-			if (!id) continue;
-			const model: CustomModel = { id };
-			if (rec.image === true) model.image = true;
-			if (rec.reasoning === true) model.reasoning = true;
-			const context = positiveInt(rec.context);
-			if (context) model.context = context;
-			const maxTokens = positiveInt(rec.maxTokens);
-			if (maxTokens) model.maxTokens = maxTokens;
-			byId.set(id, model);
-		}
-		out.models = [...byId.values()];
-	}
-	const overrides = sanitizeCustomModelOverrides(raw.overrides);
-	if (Object.keys(overrides).length) out.overrides = overrides;
-	const manualModels = parseModelIds(raw.manualModels);
-	if (manualModels.length) out.manualModels = manualModels;
 	return out;
 }
 
@@ -973,18 +824,6 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 			? sanitizeDictationSettings(raw as Record<string, unknown>)
 			: {};
 	}
-	if (r.claudeCode !== undefined) {
-		const raw = r.claudeCode;
-		out.claudeCode = raw !== null && typeof raw === "object" && !Array.isArray(raw)
-			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
-			? { enabled: (raw as { enabled: boolean }).enabled } : {};
-	}
-	if (r.antigravity !== undefined) {
-		const raw = r.antigravity;
-		out.antigravity = raw !== null && typeof raw === "object" && !Array.isArray(raw)
-			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
-			? { enabled: (raw as { enabled: boolean }).enabled } : {};
-	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);
 	}
@@ -995,22 +834,16 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		const models = sanitizeModels(r.models as Record<string, unknown>);
 		if (Object.keys(models).length) out.models = models;
 	}
-	if (r.customProvider !== null && typeof r.customProvider === "object" && !Array.isArray(r.customProvider)) {
-		out.customProvider = sanitizeCustomProvider(r.customProvider as Record<string, unknown>);
-	}
 	if (r.graph !== null && typeof r.graph === "object" && !Array.isArray(r.graph)) {
 		out.graph = sanitizeGraph(r.graph as Record<string, unknown>);
 	}
 	if (r.compaction !== undefined && r.compaction !== null && typeof r.compaction === "object") {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);
 	}
-	// Unknown top-level keys ride along untouched (forward-compat). One
-	// known-DEAD key is stripped instead of riding: `chat` (the old
-	// default-settings section) died with per-session models (owner,
-	// 2026-09-28) — a fossil copy on disk must never resurrect through
-	// reads (and any later write flushes it from the file for good).
+	// Unknown top-level keys ride along untouched (forward-compat). Retired
+	// sections are stripped instead of riding along as unknown fossils.
 	for (const [key, value] of Object.entries(r)) {
-		if (key === "chat") continue;
+		if (key === "chat" || key === "claudeCode" || key === "antigravity" || key === "customProvider") continue;
 		if (!(key in out)) out[key] = value;
 	}
 	return out;

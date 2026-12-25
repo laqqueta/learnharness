@@ -21,8 +21,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { AUTH_FILE } from "../../config.ts";
 import type { AuthStore } from "../core/ports.ts";
-import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
-import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
 /** Custom transcription credentials are private to their one API base URL.
@@ -125,30 +123,8 @@ export const authStore: AuthStore = {
 	},
 };
 
-/** Custom reads/writes additionally validate the reserved credential pair. */
-function readCustomMap(): Record<string, unknown> {
-	const map = readStoredMap();
-	if (Object.hasOwn(map, CUSTOM_AUTH_BINDING) && !parseCustomAuthBinding(map[CUSTOM_AUTH_BINDING])) throw new Error("Invalid custom authorization record");
-	if (Object.hasOwn(map, CUSTOM_PROVIDER.envVar) && typeof map[CUSTOM_PROVIDER.envVar] !== "string") throw new Error("Invalid custom credential record");
-	return map;
-}
 function assertOrdinaryVar(name: string): void {
-	if (name === CUSTOM_AUTH_BINDING || name === CUSTOM_PROVIDER.envVar || name === CUSTOM_STT_AUTH) throw new Error("Use the custom endpoint editor");
-}
-/** One immutable file snapshot. Keyless callers never invoke fileKey(). */
-export function readCustomAuth() {
-	const map = readCustomMap();
-	return { binding: parseCustomAuthBinding(map[CUSTOM_AUTH_BINDING]), fileKey: () => map[CUSTOM_PROVIDER.envVar] as string | undefined };
-}
-/** Replace just the custom pair in ONE existing atomic record write. */
-export function writeCustomAuth(binding: CustomAuthBinding | undefined, fileKey: string | undefined): void {
-	const map = readCustomMap();
-	if (binding && !parseCustomAuthBinding(JSON.stringify(binding))) throw new Error("Invalid custom authorization record");
-	if (fileKey === undefined) delete map[CUSTOM_PROVIDER.envVar];
-	else Object.defineProperty(map, CUSTOM_PROVIDER.envVar, { value: fileKey, enumerable: true, configurable: true, writable: true });
-	if (binding === undefined) delete map[CUSTOM_AUTH_BINDING];
-	else Object.defineProperty(map, CUSTOM_AUTH_BINDING, { value: JSON.stringify(binding), enumerable: true, configurable: true, writable: true });
-	writeMap(map);
+	if (name === CUSTOM_STT_AUTH) throw new Error("Use the custom transcription editor");
 }
 
 /** Read the bound credential from one snapshot; malformed/absent records are

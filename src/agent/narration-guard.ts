@@ -2,7 +2,6 @@ import type { ToolCallHooks } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import { SEND_TO_USER_TOOL, sendToUserText } from "../core/native-messages.ts";
-import { rejectedSendToUserReason } from "./claude-code/rejected-output.ts";
 import { sendToUserApplies } from "./tools/send-to-user.ts";
 
 export const NARRATION_GUARD_MAX_BLOCKS = 2;
@@ -46,16 +45,6 @@ export function questionLacksDeliveredProse(message: AssistantMessage, toolName:
 	return !delivered && !message.content.some((b) => b.type === "text" && b.text.trim().length > 0);
 }
 
-/** A question in a response whose learner-facing output was rejected by the CLI. */
-function rejectedOutputBlockReason(message: AssistantMessage, toolName: string, delivered: boolean): string | undefined {
-	if (delivered || !(QUESTION_TOOLS as readonly string[]).includes(toolName)) return undefined;
-	switch (rejectedSendToUserReason(message)) {
-		case "bare-name": return BARE_SEND_TO_USER_BLOCK_REASON;
-		case "invalid-json": return INVALID_JSON_SEND_TO_USER_BLOCK_REASON;
-		default: return undefined;
-	}
-}
-
 export function makeNarrationGuard(): ToolCallHooks {
 	let blocked = 0;
 	// The sequential output/question tools run in call order. Credit only a
@@ -66,8 +55,9 @@ export function makeNarrationGuard(): ToolCallHooks {
 		beforeToolCall: async ({ assistantMessage, toolCall }) => {
 			if (blocked >= NARRATION_GUARD_MAX_BLOCKS) return undefined;
 			const wasDelivered = delivered.has(assistantMessage);
-			const reason = rejectedOutputBlockReason(assistantMessage, toolCall.name, wasDelivered)
-				?? (questionLacksDeliveredProse(assistantMessage, toolCall.name, wasDelivered) ? NARRATION_BLOCK_REASON : undefined);
+			const reason = questionLacksDeliveredProse(assistantMessage, toolCall.name, wasDelivered)
+				? NARRATION_BLOCK_REASON
+				: undefined;
 			if (!reason) return undefined;
 			blocked++;
 			return { block: true, reason };

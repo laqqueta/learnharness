@@ -1,5 +1,5 @@
-import { antigravityEnabled, refreshAntigravityCatalog } from "./antigravity-config.ts";
-import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
+import { refreshAntigravityCatalog } from "./antigravity-config.ts";
+import { sameOriginRequestOrigin } from "./desktop-access.ts";
 
 /** Explicit Settings check: bypass cached installation and model metadata. */
 export async function antigravityInstallationStatus(force = true) {
@@ -10,9 +10,8 @@ export async function antigravityInstallationStatus(force = true) {
 export async function antigravityInstallationResponse(
 	request: Request,
 	inspect = antigravityInstallationStatus,
-	enabled = antigravityEnabled,
 ): Promise<Response> {
-	const origin = subscriptionRequestOrigin(request);
+	const origin = sameOriginRequestOrigin(request);
 	const supplied = request.headers.get("origin");
 	const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 	if (request.method !== "GET" || !origin
@@ -21,6 +20,5 @@ export async function antigravityInstallationResponse(
 		|| (supplied !== null && supplied !== origin)) {
 		return Response.json({ error: "Antigravity checks require a same-origin LearnHarness request." }, { status: 403, headers });
 	}
-	if (!enabled()) return Response.json({ error: "Antigravity is disabled." }, { status: 403, headers });
 	return Response.json(await inspect(new URL(request.url).searchParams.get("refresh") !== "cached"), { headers });
 }
