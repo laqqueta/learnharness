@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
+import { DICTATION_ENGINES, isDictationEngineId, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { useDictationActive } from "@/components/dictation-state";
 import { SettingsMenuTrigger, SettingsRow } from "./controls";
@@ -67,18 +67,6 @@ export function DictationEngineSetting() {
 		</SettingsRow>
 		{preference.error && <p role="alert" className="text-xs text-destructive">{preference.error}</p>}
 	</>;
-}
-
-export function GroqDictationModelSetting() {
-	const preference = useDictationLanguage();
-	const active = useDictationActive();
-	return <SettingsRow label="Model" dimmed={active}>
-		<DictationChoiceMenu label="Groq dictation model" selected={preference.section?.groqModel ?? GROQ_DICTATION_MODELS[0]}
-			choices={GROQ_DICTATION_MODELS.map(model => ({ id: model, label: model }))} placeholder="Choose a model"
-			testid="dictation-groq-model" disabled={active || preference.saving} onPick={value => {
-				if (isGroqDictationModel(value)) void preference.savePatch({ groqModel: value });
-			}} />
-	</SettingsRow>;
 }
 
 const actionClass = "shrink-0 rounded-sm border border-border px-2 py-1 text-xs hover:border-muted-foreground disabled:opacity-40";

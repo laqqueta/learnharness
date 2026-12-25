@@ -1,7 +1,7 @@
 import { Home } from "@/components/home";
 import { ComposerModelDisplay } from "@/components/model-picker";
-import { firstComposerModel, readSettingsRecord } from "@/src/server";
-import { resolveSettings, slotsConfigured } from "@/src/core";
+import { effectiveSettings, firstComposerModel, readSettingsRecord } from "@/src/server";
+import { MODEL_SLOTS, resolveSettings } from "@/src/core";
 
 // Dynamic: the configured state is server-rendered into the page (the
 // setup CTA's truth on the first frame), and every navigation re-reads
@@ -13,13 +13,15 @@ export default function HomePage() {
 	// has picked all three slots — the dock shows the CTA while the raw
 	// record's models section lacks any slot pin.
 	const record = readSettingsRecord();
+	const effective = effectiveSettings();
+	const initialConfigured = MODEL_SLOTS.every((slot) => Boolean(effective.models[slot]));
 	// GRAPH RENDERING (owner, 2026-10-06): off = the home's main view is
 	// the chains view. Resolved through the one core resolver (missing
 	// section / absent key → factory default on); re-read per navigation.
 	const rendering = resolveSettings(record ?? null).graph.rendering;
 	return (
 		<ComposerModelDisplay seed={firstComposerModel(record?.models)}>
-			<Home initialConfigured={slotsConfigured(record?.models)} rendering={rendering} />
+			<Home initialConfigured={initialConfigured} rendering={rendering} />
 		</ComposerModelDisplay>
 	);
 }

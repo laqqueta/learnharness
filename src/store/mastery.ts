@@ -26,8 +26,8 @@ import { writeFileAtomicSync } from "./atomic-write.ts";
 
 function resolveDefaultDir(): string {
 	return process.env.LH_DATA_DIR
-		? path.join(path.resolve(process.env.LH_DATA_DIR), "mastery")
-		: path.join(PATHS.data, "mastery");
+		? path.join(/* turbopackIgnore: true */ path.resolve(process.env.LH_DATA_DIR), "mastery")
+		: path.join(/* turbopackIgnore: true */ PATHS.data, "mastery");
 }
 
 function emptySnapshot(nowMs: number): MasteryStateSnapshot {
@@ -200,8 +200,8 @@ export function createMasteryStore(
 	let storeLock: Promise<void> = Promise.resolve();
 
 	const getDir = () => directory ?? resolveDefaultDir();
-	const getEventsFile = () => path.join(getDir(), "events.jsonl");
-	const getStateFile = () => path.join(getDir(), "state.json");
+	const getEventsFile = () => path.join(/* turbopackIgnore: true */ getDir(), "events.jsonl");
+	const getStateFile = () => path.join(/* turbopackIgnore: true */ getDir(), "state.json");
 
 	function readEvents(): MasteryEvent[] {
 		const file = getEventsFile();

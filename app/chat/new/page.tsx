@@ -1,7 +1,7 @@
 import { NewSession } from "@/components/new-session";
 import { ComposerModelDisplay } from "@/components/model-picker";
-import { firstComposerModel, readSettingsRecord } from "@/src/server";
-import { slotsConfigured } from "@/src/core";
+import { effectiveSettings, firstComposerModel, readSettingsRecord } from "@/src/server";
+import { MODEL_SLOTS } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
@@ -23,9 +23,11 @@ export default async function NewSessionPage({
 }) {
 	const { mode } = await searchParams;
 	const record = readSettingsRecord();
+	const effective = effectiveSettings();
+	const initialConfigured = MODEL_SLOTS.every((slot) => Boolean(effective.models[slot]));
 	return (
 		<ComposerModelDisplay seed={firstComposerModel(record?.models)}>
-			<NewSession initialConfigured={slotsConfigured(record?.models)} mode={mode === "practice" ? "practice" : "teach"} />
+			<NewSession initialConfigured={initialConfigured} mode={mode === "practice" ? "practice" : "teach"} />
 		</ComposerModelDisplay>
 	);
 }

@@ -16,9 +16,9 @@ export function DictationLanguageSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
 	const engine = preference.section?.engine;
-	const batch = engine === "openai" || engine === "groq" || engine === "custom";
+	const batch = engine === "custom";
 	return <SettingsRow label={batch ? "Language hint" : "Dictation language"} testid="row-dictation-language" dimmed={active}
-		hint={batch ? engine === "custom" ? "Base language only; support depends on your server." : "Base language only; no regional or script selection." : undefined}>
+		hint={batch ? "Base language only; support depends on your server." : undefined}>
 		<DictationLanguagePicker preference={preference} disabled={active} batch={batch} />
 	</SettingsRow>;
 }

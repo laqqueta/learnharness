@@ -1,8 +1,8 @@
 import { notFound } from "next/navigation";
 import { ChatFromSeed } from "@/components/chat";
 import { serializeSessionSeed } from "@/components/session-seed";
-import { slotsConfigured } from "@/src/core";
-import { compactionInFlight, firstComposerModel, getChat, isTurnRunning, projectNativePoseMessages, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
+import { MODEL_SLOTS } from "@/src/core";
+import { compactionInFlight, effectiveSettings, firstComposerModel, getChat, isTurnRunning, projectNativePoseMessages, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +20,8 @@ export default async function ChatPage({
 	// over the settings record, server-read — the same gate home/new read. The
 	// server's 503 stays the truth; this only decides whether the pill rides.
 	const record = readSettingsRecord();
+	const effective = effectiveSettings();
+	const initialConfigured = MODEL_SLOTS.every((slot) => Boolean(effective.models[slot]));
 	const inFlight = isTurnRunning(chat.id);
 	const seedJson = serializeSessionSeed({
 		// Same projection and JSON representation as GET /api/chats/[id].
@@ -35,7 +37,7 @@ export default async function ChatPage({
 			kind={chat.kind ?? "teach"}
 			seedJson={seedJson}
 			initialError={turnFailure(chat.id)}
-			initialConfigured={slotsConfigured(record?.models)}
+			initialConfigured={initialConfigured}
 			initialPrompt={prompt}
 			// A teacher turn that outlived its client: the remounted view must
 			// attach (busy shimmer + poll), never resurrect the stale record.

@@ -1,7 +1,7 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
-const { trustedSender } = require("./chatgpt-ipc.cjs");
+const { trustedSender } = require("./desktop-api.cjs");
 const { replaceWithOwnedTemp } = require("./owned-temp-file.cjs");
 const { RIGHT_PANEL_LAYOUT_KEY, readViews, writeViews } = require("./right-panel-layout-codec.cjs");
 

@@ -12,8 +12,8 @@ import { writeFileAtomicSync } from "./atomic-write.ts";
 
 function resolveDefaultFile(): string {
 	return process.env.LH_DATA_DIR
-		? path.join(path.resolve(process.env.LH_DATA_DIR), "parking-lot", "items.json")
-		: path.join(PATHS.data, "parking-lot", "items.json");
+		? path.join(/* turbopackIgnore: true */ path.resolve(process.env.LH_DATA_DIR), "parking-lot", "items.json")
+		: path.join(/* turbopackIgnore: true */ PATHS.data, "parking-lot", "items.json");
 }
 
 export interface ParkingLotReadResult {
