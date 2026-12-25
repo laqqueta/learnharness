@@ -2,10 +2,9 @@
 
 ## User guides
 
-- [Getting started](getting-started.md) — connections, models, sessions, dictation, files, and notes imports.
+- [Getting started](getting-started.md) — Antigravity setup, DeepSeek API key, sessions, dictation, files, and notes imports.
+- [Antigravity (ACP)](antigravity-acp.md) — primary native CLI runtime, loopback MCP server, and model discovery.
 - [Keyboard shortcuts](keyboard.md) — defaults, rebinding, and navigation.
-- [Claude Code](claude-code.md) — use an installed CLI and troubleshoot its connection.
-- [Custom and local models](custom-providers.md) — configure an OpenAI-compatible endpoint.
 - [Context, caching, and costs](compaction-accounting.md) — understand the session meters and advanced cache preferences.
 - [Learning-data skill](../skills/learnharness/SKILL.md) — a read-only guide and standalone readers for local learning records.
 

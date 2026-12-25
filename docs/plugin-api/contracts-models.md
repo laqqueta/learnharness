@@ -91,7 +91,7 @@ id: string;
 
 ### CatalogProvider envVar
 
-Credential environment-variable name; empty for subscription/native CLI routes.
+Credential environment-variable name; empty for native ACP routes.
 
 ```ts
 envVar: string;
@@ -100,7 +100,6 @@ envVar: string;
 ### CatalogProvider keyPresent
 
 Host credential/connection availability flag, not a remote health check.
-Custom keyless connections can be available without an API key.
 
 ```ts
 keyPresent: boolean;
