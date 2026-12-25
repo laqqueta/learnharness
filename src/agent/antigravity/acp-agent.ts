@@ -15,7 +15,7 @@ import { danglingQuestionOf, nativeAnswerContent, pluginQuestionResultMatches, p
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, samePluginQuestionOccurrence, pluginQuestionCancellationText, type PluginQuestionAnswer, type PluginQuestionOccurrence, type PluginQuestionSnapshot } from "../../core/plugin-questions.ts";
 import type { NativeAnnotatedQuestionAck } from "../plugin-question-tools.ts";
 import { QUESTION_TOOLS } from "../../core/pending.ts";
-import { markUnadmittedUsage } from "../subscription-request-cycle.ts";
+import { markUnadmittedUsage } from "../usage-admission.ts";
 import { AcpClient, type AcpContentBlock, type AcpPromptResult, type AcpUsage } from "./acp-client.ts";
 import { getAntigravityBinary } from "./binary.ts";
 import { selectAcpHistoryHandoff, type AcpHistoryHandoffOptions } from "./handoff.ts";

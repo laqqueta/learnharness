@@ -295,7 +295,7 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	let options = byTest("dictation-engine-menu");
 	assert(options.hasAttribute("data-lh-menu-options"));
 	assert.deepEqual([...options.querySelectorAll('button')].map(option => option.dataset.testid),
-		["deepgram", "parakeet", "custom", "openai", "groq"].map(id => `dictation-engine-${id}`));
+		["deepgram", "parakeet", "custom"].map(id => `dictation-engine-${id}`));
 	await key(options, "ArrowDown");
 	assert.equal(document.activeElement, byTest("dictation-engine-deepgram"));
 	await key(byTest("dictation-engine-deepgram"), "ArrowDown");
@@ -318,32 +318,6 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	assert.equal(select.disabled, true);
 	const download = [...group.querySelectorAll('button')].find(button => button.textContent === "Download")!;
 	assert.equal(download.disabled, true);
-});
-
-test("Groq model selection uses the same menu, and capture or an outside click dismisses it", async () => {
-	const f = await fixture();
-	f.state.record.dictation = { engine: "groq", language: "pl" };
-	await act(async () => { notifySettingsSaved("dictation"); });
-	const { KeysSection } = await import("../components/settings/keys-section.tsx");
-	await f.render(<KeysSection />);
-	const engine = byTest("dictation-engine");
-	const model = byTest("dictation-groq-model");
-	assert.match(engine.textContent!, /Groq/);
-	assert.match(model.textContent!, /whisper-large-v3-turbo/);
-	await click(model);
-	assert(byTest("dictation-groq-model-menu"));
-	await act(async () => { setDictationActive(true); });
-	assert.equal(byTest("dictation-groq-model-menu"), null);
-	assert.equal(model.disabled, true);
-	await act(async () => { setDictationActive(false); });
-	await click(model);
-	await act(async () => { document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true })); });
-	assert.equal(byTest("dictation-groq-model-menu"), null);
-	await click(model);
-	await click(byTest("dictation-groq-model-whisper-large-v3"));
-	assert.equal(f.state.record.dictation?.groqModel, "whisper-large-v3");
-	assert.equal(f.state.record.dictation?.language, "pl");
-	assert.equal(f.state.record.dictation?.engine, "groq");
 });
 
 test("the shared model menu preserves ranking, provider identity, keyboard clamping, and row content", async () => {
@@ -398,7 +372,7 @@ test("clearing each search restores the complete catalog order with Multilingual
 	}
 });
 
-for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} shows generic language hints without rewriting a saved Deepgram locale`, async () => {
+for (const engine of ["custom"] as const) test(`${engine} shows generic language hints without rewriting a saved Deepgram locale`, async () => {
 	const f = await fixture();
 	f.state.record.dictation = { engine: "deepgram", language: "zh-HK" };
 	await act(async () => { notifySettingsSaved("dictation"); });

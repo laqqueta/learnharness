@@ -13,7 +13,7 @@ import {
 	createFauxCore, createModels, fauxAssistantMessage, fauxText, fauxToolCall,
 	type JsonObject, type TranscriptContext, type Usage,
 } from "@earendil-works/pi-ai";
-import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { APP_IDENTITY, piEngineForSpec, type PiEngine } from "../src/agent/models.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
 import { runPdfReaderAgent } from "../src/agent/subagents/pdf-reader.ts";
@@ -21,7 +21,7 @@ import type { HeadlessApi } from "../src/agent/subagents/headless.ts";
 import { AUTH_PROVIDER_KEYS } from "../src/core/auth-keys.ts";
 import { providerEventsDir } from "../src/agent/provider-events.ts";
 
-const OR_KEY = "dummy-openrouter-MUST-NOT-REACH-other-endpoints";
+const UNRELATED_KEY = "dummy-unrelated-MUST-NOT-REACH-deepseek";
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><rect width="20" height="20" fill="white"/></svg>';
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==", "base64");
@@ -35,14 +35,8 @@ interface Transport {
 	origin: string; path: string; authHeader: string;
 }
 const TRANSPORTS: Transport[] = [
-	{ provider: "opencode-go", id: "claude-haiku-5-5", envVar: "OPENCODE_API_KEY", api: "anthropic-messages", origin: "https://opencode.ai", path: "/inference/go/anthropic/v1/messages", authHeader: "x-api-key" },
-	{ provider: "opencode-go", id: "gemini-4-argon", envVar: "OPENCODE_API_KEY", api: "google-generative-ai", origin: "https://opencode.ai", path: "/inference/go/google/v1beta/models/gemini-4-argon:streamGenerateContent", authHeader: "x-goog-api-key" },
-	{ provider: "opencode-go", id: "glm-5.3", envVar: "OPENCODE_API_KEY", api: "openai-completions", origin: "https://opencode.ai", path: "/inference/go/openai/v1/chat/completions", authHeader: "authorization" },
-	{ provider: "opencode-go", id: "gpt-6-luna", envVar: "OPENCODE_API_KEY", api: "openai-responses", origin: "https://opencode.ai", path: "/inference/go/openai/v1/responses", authHeader: "authorization" },
-	{ provider: "openrouter", id: "openai/gpt-4o-mini", envVar: "OPENROUTER_API_KEY", api: "openai-completions", origin: "https://openrouter.ai", path: "/api/v1/chat/completions", authHeader: "authorization" },
-	{ provider: "openai", id: "gpt-4o-mini", envVar: "OPENAI_API_KEY", api: "openai-responses", origin: "https://api.openai.com", path: "/v1/responses", authHeader: "authorization" },
-	{ provider: "anthropic", id: "claude-haiku-4-5", envVar: "ANTHROPIC_API_KEY", api: "anthropic-messages", origin: "https://api.anthropic.com", path: "/v1/messages", authHeader: "x-api-key" },
-	{ provider: "google", id: "gemini-2.5-flash", envVar: "GEMINI_API_KEY", api: "google-generative-ai", origin: "https://generativelanguage.googleapis.com", path: "/v1beta/models/gemini-2.5-flash:streamGenerateContent", authHeader: "x-goog-api-key" },
+	{ provider: "deepseek", id: "deepseek-flash", envVar: "DEEPSEEK_API_KEY", api: "openai-completions", origin: "https://api.deepseek.com", path: "/chat/completions", authHeader: "authorization" },
+	{ provider: "deepseek", id: "deepseek-v4-pro", envVar: "DEEPSEEK_API_KEY", api: "openai-completions", origin: "https://api.deepseek.com", path: "/chat/completions", authHeader: "authorization" },
 ];
 
 // Replacing rather than extending env also isolates secondary tokens (including
@@ -133,7 +127,7 @@ function assertSuccess(loop: Loop, run: Awaited<ReturnType<typeof runLoop>>) {
 describe("provider-neutral raw agent loops", { concurrency: false }, () => {
 	for (const loop of LOOPS) {
 		it(`${loop}: every actual stream request has NO credential override (recording faux engine)`, async () => {
-			await isolated({ OPENROUTER_API_KEY: OR_KEY, LH_PROVIDER_EVENTS: "1" }, async () => {
+			await isolated({ OTHER_API_KEY: UNRELATED_KEY, LH_PROVIDER_EVENTS: "1" }, async () => {
 				const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
 				faux.setResponses([0, 1, 2, 0, 1, 2].map((round) => {
 					const calls = callsFor(loop, round);
@@ -178,7 +172,7 @@ describe("provider-neutral raw agent loops", { concurrency: false }, () => {
 		});
 
 		it(`${loop}: abort still reaches the stream and retains the loop's failure semantics`, async () => {
-			await isolated({ OPENROUTER_API_KEY: OR_KEY }, async () => {
+			await isolated({ OTHER_API_KEY: UNRELATED_KEY }, async () => {
 				const faux = createFauxCore({});
 				faux.setResponses([fauxAssistantMessage([fauxText("must not be delivered")])]);
 				const controller = new AbortController();
@@ -194,8 +188,8 @@ describe("provider-neutral raw agent loops", { concurrency: false }, () => {
 
 	for (const transport of TRANSPORTS) {
 		for (const loop of LOOPS) {
-			it(`${loop}: native ${transport.provider}/${transport.api} endpoint, payload and live per-request auth`, async () => {
-				await isolated({ OPENROUTER_API_KEY: OR_KEY, ...(transport.provider === "openrouter" ? {} : { [transport.envVar]: "dummy-selected-key-first" }) }, async () => {
+			it(`${loop}: native ${transport.provider}/${transport.id} endpoint, payload and live per-request auth`, async () => {
+				await isolated({ OTHER_API_KEY: UNRELATED_KEY, [transport.envVar]: "dummy-selected-key-first" }, async () => {
 					const engine = piEngineForSpec({ provider: transport.provider, id: transport.id, thinkingLevel: "off" });
 					assert.equal(engine.model.api, transport.api);
 					const requests: RecordedRequest[] = [];
@@ -205,68 +199,48 @@ describe("provider-neutral raw agent loops", { concurrency: false }, () => {
 					assert.equal(requests.length, 3);
 					for (const [round, request] of requests.entries()) {
 						assert.equal(request.headers.get("user-agent"), APP_IDENTITY.userAgent.custom);
-						if (transport.provider === "opencode-go") {
-							assert.match(request.headers.get("x-opencode-session") ?? "", /^[0-9a-f-]{36}$/);
-							assert.equal(request.headers.get("x-opencode-session"), requests[0]!.headers.get("x-opencode-session"));
-							assert.equal(request.headers.get("x-opencode-client"), "learnharness");
-						}
 						const url = new URL(request.url);
 						assert.equal(url.origin, transport.origin);
 						assert.equal(url.pathname, transport.path);
 						assert.equal(request.method, "POST");
-						const expected = transport.provider === "openrouter" ? OR_KEY : round === 0 ? "dummy-selected-key-first" : "dummy-selected-key-rotated";
-						assert.equal(request.headers.get(transport.authHeader), transport.authHeader === "authorization" ? `Bearer ${expected}` : expected);
-						if (transport.provider !== "openrouter") assert.ok(!JSON.stringify({ ...request, headers: Object.fromEntries(request.headers) }).includes(OR_KEY));
-						if (transport.provider === "anthropic") {
-							assert.ok(!Object.hasOwn(request.body, "thread"), "key rotation must not reuse a server-side thread");
-							assert.doesNotMatch(request.headers.get("anthropic-beta") ?? "", /message-threads/);
-							assert.match(JSON.stringify(request.body), /cache_control/, "native prompt caching is independent of threads");
-						}
+						const expected = round === 0 ? "dummy-selected-key-first" : "dummy-selected-key-rotated";
+						assert.equal(request.headers.get(transport.authHeader), `Bearer ${expected}`);
+						assert.ok(!JSON.stringify({ ...request, headers: Object.fromEntries(request.headers) }).includes(UNRELATED_KEY));
 						assertPayload(transport, loop, round, request.body);
 					}
 				});
 			});
-			if (transport.provider !== "openrouter") {
-				it(`${loop}: ${transport.provider} missing selected key does not fall back to configured OpenRouter`, async () => {
-					await isolated({ OPENROUTER_API_KEY: OR_KEY }, async () => {
-						let fetches = 0;
-						globalThis.fetch = async () => { fetches++; throw new Error("CLOSED: no fetch allowed"); };
-						const engine = piEngineForSpec({ provider: transport.provider, id: transport.id, thinkingLevel: "off" });
-						const run = await runLoop(loop, engine);
-						const failure = "svg" in run.result ? run.result.notes : run.result.brief;
-						assert.match(failure ?? "", new RegExp(`Provider is not configured: ${transport.provider}`));
-						assert.equal(fetches, 0, "SDK Models guard rejects missing selected-provider auth before transport");
-						assert.equal(run.usages.length, 0);
-						assert.deepEqual(run.renders, []);
-					});
+			it(`${loop}: ${transport.provider}/${transport.id} missing selected key fails closed before transport`, async () => {
+				await isolated({ OTHER_API_KEY: UNRELATED_KEY }, async () => {
+					let fetches = 0;
+					globalThis.fetch = async () => { fetches++; throw new Error("CLOSED: no fetch allowed"); };
+					const engine = piEngineForSpec({ provider: transport.provider, id: transport.id, thinkingLevel: "off" });
+					const run = await runLoop(loop, engine);
+					const failure = "svg" in run.result ? run.result.notes : run.result.brief;
+					assert.match(failure ?? "", new RegExp(`Provider is not configured: ${transport.provider}`));
+					assert.equal(fetches, 0, "SDK Models guard rejects missing selected-provider auth before transport");
+					assert.equal(run.usages.length, 0);
+					assert.deepEqual(run.renders, []);
 				});
-			}
+			});
 		}
 	}
 
 	it("all AUTH_PROVIDER_KEYS resolve their own plain-key env values in a fresh in-memory Models collection", async () => {
-		// No production singleton, credential files, process.env, OAuth refresh,
-		// or model refresh: this is a broad resolver contract, not wire coverage.
 		await isolated({}, async () => {
 			const env = Object.fromEntries(AUTH_PROVIDER_KEYS.map(({ envVar }) => [envVar, `dummy-resolver-${envVar}`]));
 			const models = createModels({ authContext: { env: async (name) => env[name], fileExists: async () => false } });
-			for (const provider of builtinProviders()) models.setProvider(provider);
+			models.setProvider(deepseekProvider());
 			for (const { id, envVar } of AUTH_PROVIDER_KEYS) {
 				const resolved = await models.getAuth(id);
 				assert.ok(resolved, id);
 				assert.equal(resolved.source, envVar, id);
 				assert.equal(resolved.auth.apiKey, env[envVar], id);
 			}
-			// In particular, intentionally shared variables must serve BOTH rows.
-			for (const envVar of new Set(AUTH_PROVIDER_KEYS.map((p) => p.envVar))) {
-				const siblings = AUTH_PROVIDER_KEYS.filter((p) => p.envVar === envVar);
-				if (siblings.length < 2) continue;
-				for (const { id } of siblings) assert.equal((await models.getAuth(id))?.auth.apiKey, env[envVar], id);
-			}
-			delete env.OPENAI_API_KEY;
-			assert.equal(await models.getAuth("openai"), undefined, "OpenRouter cannot configure a different provider");
-			env.OPENAI_API_KEY = "dummy-resolver-openai-rotated";
-			assert.equal((await models.getAuth("openai"))?.auth.apiKey, env.OPENAI_API_KEY);
+			delete env.DEEPSEEK_API_KEY;
+			assert.equal(await models.getAuth("deepseek"), undefined, "absent key resolves to undefined");
+			env.DEEPSEEK_API_KEY = "dummy-resolver-deepseek-rotated";
+			assert.equal((await models.getAuth("deepseek"))?.auth.apiKey, env.DEEPSEEK_API_KEY);
 		});
 	});
 });
@@ -283,7 +257,7 @@ function closedFetch(transport: Transport, loop: Loop, requests: RecordedRequest
 		assert.equal(new URL(request.url).origin, transport.origin);
 		assert.ok(round < 3, "unexpected extra provider request");
 		requests.push({ url: request.url, method: request.method, headers: request.headers, body: JSON.parse(await request.text()) });
-		if (transport.provider !== "openrouter") process.env[transport.envVar] = "dummy-selected-key-rotated";
+		process.env[transport.envVar] = "dummy-selected-key-rotated";
 		return sseResponse(transport, callsFor(loop, round), round);
 	};
 }

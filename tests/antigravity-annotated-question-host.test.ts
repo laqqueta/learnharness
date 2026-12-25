@@ -81,7 +81,8 @@ const { sideChatLessonDocument } = await import("../src/core/side-chat.ts");
 const { readPluginQuestionAnswer, readPluginQuestionCancellation, pluginQuestionCancellationText } = await import("../src/core/plugin-questions.ts");
 const { closeLiveAcpSession, verifyAcpResumePrefix } = await import("../src/agent/antigravity/acp-agent.ts");
 const { antigravityModels } = await import("../src/agent/antigravity/catalog.ts");
-const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
+const { refreshAntigravityCatalog, setAntigravityBinaryLookup } = await import("../src/server/antigravity-config.ts");
+setAntigravityBinaryLookup(() => join(bin, "agy"));
 const { GET: getChat } = await import("../app/api/chats/[id]/route.ts");
 const { POST: dismiss } = await import("../app/api/chats/[id]/dismiss/route.ts");
 const host = await getPluginHost();
@@ -102,8 +103,7 @@ const communityDefinition = {
 	probe: { toolName: "community_question", description: "Pose a reasoning question" },
 };
 let offCommunity = ctx.registerQuestionType(communityDefinition);
-settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
-after(async () => { offCoding(); offCommunity(); await host.dispose(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); });
+after(async () => { setAntigravityBinaryLookup(undefined); offCoding(); offCommunity(); await host.dispose(); process.env.PATH = oldPath; rmSync(root, { recursive: true, force: true }); });
 function entries() {
 	return readFileSync(log, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { pid: number; method: string; prompt?: { type: string; text?: string }[]; result?: unknown });
 }
@@ -132,9 +132,9 @@ async function turn(id: string, input: Parameters<typeof handleChatInput>[1]) {
 }
 async function cool(id: string) {
 	await closeLiveAcpSession(id);
-	settingsStore.writeSettings({ version: 1, antigravity: { enabled: false } });
+	setAntigravityBinaryLookup(() => null);
 	await refreshAntigravityCatalog();
-	settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
+	setAntigravityBinaryLookup(() => join(bin, "agy"));
 	assert.equal(antigravityModels().length, 0);
 }
 function get(id: string) {

@@ -10,7 +10,7 @@ import type {
 	PluginAgentSnapshot, PluginCallPurpose, PluginModelSpec,
 } from "../core/plugin-agents.ts";
 import type { PiEngine } from "./models.ts";
-import { usageWasAdmitted } from "./subscription-request-cycle.ts";
+import { usageWasAdmitted } from "./usage-admission.ts";
 
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import { sameAntigravityResume, type AntigravityResumeReference, type StoredPluginAgentRecord } from "../core/antigravity-resume.ts";

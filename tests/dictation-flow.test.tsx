@@ -173,7 +173,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
 
-for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
+for (const engine of ["parakeet", "custom"] as const) {
 	test(`${engine}: one batch, drained tail, immutable engine and original destination`, async () => {
 		const f = await fixture();
 		f.state.record.dictation = { engine, language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech" };

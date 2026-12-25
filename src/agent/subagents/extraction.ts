@@ -13,9 +13,6 @@ import {
 	type ProviderKeyMissing,
 } from "../../core/settings.ts";
 import type { PiEngine } from "../models.ts";
-import { isSubscriptionProvider } from "../subscription-connections.ts";
-import { chatGPTStreamError } from "../chatgpt-stream.ts";
-import { nativeSubscriptionError } from "../subscription-stream.ts";
 import { runSubagent } from "./pi-run.ts";
 import type {
 	AuditVerdicts,
@@ -732,9 +729,7 @@ export class ExtractionStageUnavailableError extends Error {
 	}
 }
 
-function unavailableStageMessage(provider: string | undefined): string {
-	if (provider === "chatgpt") return chatGPTStreamError("model catalog");
-	if (isSubscriptionProvider(provider)) return nativeSubscriptionError(provider!, "model catalog");
+function unavailableStageMessage(_provider: string | undefined): string {
 	return "The selected extraction model is unavailable. Check your model settings.";
 }
 
@@ -844,8 +839,7 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	 *  resolution) so readiness checks validate configuration and provider keys
 	 *  BEFORE attempting engine construction. */
 	stageProvider?: (role: ModelRole) => string | undefined;
-	/** Optional async preflight hook (e.g., refreshing subscription model
-	 *  catalogs) run before readiness validation. */
+	/** Optional async preflight hook run before readiness validation. */
 	prepareStages?: () => Promise<void> | undefined;
 }
 

@@ -33,7 +33,7 @@ process.env = {
 	LH_DATA_DIR: path.join(scratch, "data"),
 	LH_AUTH_FILE: path.join(scratch, "auth.json"),
 	HOME: path.join(scratch, "home"),
-	OPENROUTER_API_KEY: "test-key-presence-gate",
+	DEEPSEEK_API_KEY: "test-key-presence-gate",
 };
 fs.writeFileSync(process.env.LH_AUTH_FILE!, "{}");
 globalThis.fetch = async () => {
@@ -300,8 +300,8 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 		}[mode];
 		it(`a successful conclusion ${title}`, { timeout: 15_000 }, async () => {
 			const chatId = chatStore.createChat("Probe handoff integration").id;
-			chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
-			const prober = scripted("openrouter", "z-ai/glm-5.3-flash", [
+			chatStore.saveSettings(chatId, { model: { provider: "deepseek", id: "deepseek-flash" } });
+			const prober = scripted("deepseek", "deepseek-flash", [
 				fauxAssistantMessage([
 					fauxToolCall("probe_done", { assessment: ASSESSMENT }, { id: "pd-ok" }),
 					...(mixedBatch ? [fauxToolCall("probe_done", { assessment: { strands: [] } }, { id: "pd-invalid" })] : []),
@@ -312,7 +312,7 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 			const planningContexts: boolean[] = [];
 			const jobContexts: boolean[] = [];
 			const brief = "A recovered background research brief.";
-			const teacher = scripted("openrouter", "z-ai/glm-5.3-flash", [
+			const teacher = scripted("deepseek", "deepseek-flash", [
 				...(withQuestion ? [fauxAssistantMessage("Understood, moving on.")] : []),
 				...Array.from({ length: 2 }, (_, index): FauxResponseStep[] => [
 					(context) => {
@@ -423,7 +423,7 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 							// job marker is already durable. The sweep may repair
 							// bookkeeping there, but must not start inference.
 							const other = chatStore.createChat("Unmounted probe with stale pending job metadata").id;
-							chatStore.saveSettings(other, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+							chatStore.saveSettings(other, { model: { provider: "deepseek", id: "deepseek-flash" } });
 							const otherJob = pendingJob(other);
 							const original = [buildSubagentSteer(otherJob, result), ...concluded.messages];
 							chatStore.saveMessages(other, original);
@@ -502,7 +502,7 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 		setTurnRunner(async () => { wakes++; return 200; });
 		const chats = cases.map(({ name, messages, continuation }) => {
 			const { id } = chatStore.createChat(name);
-			chatStore.saveSettings(id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+			chatStore.saveSettings(id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 			const original = messages(id);
 			chatStore.saveMessages(id, original);
 			assert.equal(SessionModel.needsContinuation(original), continuation, name);
@@ -521,7 +521,7 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 
 	it("activityFeed() does not wake unopened chats or run per-chat getChat recovery", async () => {
 		const chatId = chatStore.createChat("Unopened concluded probe").id;
-		chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		chatStore.saveSettings(chatId, { model: { provider: "deepseek", id: "deepseek-flash" } });
 		chatStore.saveMessages(chatId, concludedProbePair());
 		const originalGetChat = stores.chatStore.getChat;
 		let getChatCalls = 0;
@@ -549,7 +549,7 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 
 	it("failed probe-handoff recovery stays quiet across repeated listJobs polls until foreground reset or pending job wake", { timeout: 30_000 }, async () => {
 		const chatId = chatStore.createChat("Failed probe-handoff recovery").id;
-		chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		chatStore.saveSettings(chatId, { model: { provider: "deepseek", id: "deepseek-flash" } });
 		chatStore.saveMessages(chatId, concludedProbePair());
 		let wakes = 0;
 		let nextStatus = 503;
@@ -629,7 +629,7 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 
 	it("direct deliverJobResult(probe-handoff) still rejects on failure and suppresses listJobs retries", async () => {
 		const chatId = chatStore.createChat("Direct probe-handoff failure").id;
-		chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		chatStore.saveSettings(chatId, { model: { provider: "deepseek", id: "deepseek-flash" } });
 		chatStore.saveMessages(chatId, concludedProbePair());
 		let wakes = 0;
 		setTurnRunner(async () => {

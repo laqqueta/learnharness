@@ -331,7 +331,7 @@ describe("T3: Compaction-Proof Supervisor Store & Buffer-Then-Release Gate", () 
 		const chat = stores.chatStore.createChat("Compaction survival test");
 		stores.chatStore.saveSettings(chat.id, {
 			adhdMode: true,
-			model: { provider: "openai", id: "gpt-4.1-mini" },
+			model: { provider: "deepseek", id: "deepseek-flash" },
 		});
 
 		// Persist mid-problem H3 state into data/supervisor/<chatId>.json
@@ -358,14 +358,14 @@ describe("T3: Compaction-Proof Supervisor Store & Buffer-Then-Release Gate", () 
 			firstKeptMessageId: firstKeptId,
 			tokensBefore: 160_000,
 			at: new Date(Date.UTC(2026, 11, 21, 10, 20, 0)).toISOString(),
-			model: "openai:gpt-4.1-mini",
+			model: "deepseek:deepseek-flash",
 		});
 		stores.chatStore.saveMessages(chat.id, [...syntheticHistory, marker]);
 
 		// Reload chat and run next turn through chat-handler: verify H3 directive is injected into systemPrompt
 		let capturedDirective = "";
-		const prevKey = process.env.OPENAI_API_KEY;
-		process.env.OPENAI_API_KEY = "sk-test-t3-offline";
+		const prevKey = process.env.DEEPSEEK_API_KEY;
+		process.env.DEEPSEEK_API_KEY = "sk-test-t3-offline";
 		try {
 			const req = new Request("http://localhost/api/chat", {
 				method: "POST",
@@ -399,8 +399,8 @@ describe("T3: Compaction-Proof Supervisor Store & Buffer-Then-Release Gate", () 
 			const live = runningTurn(chat.id);
 			if (live) await collectSseEvents(live.subscribe());
 		} finally {
-			if (prevKey === undefined) delete process.env.OPENAI_API_KEY;
-			else process.env.OPENAI_API_KEY = prevKey;
+			if (prevKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+			else process.env.DEEPSEEK_API_KEY = prevKey;
 		}
 
 		assert.ok(capturedDirective.includes("Allowed Hint Rung Ceiling: H3"));

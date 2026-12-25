@@ -54,8 +54,8 @@ if (exists(leakedData)) {
 // (the DEV BYOK key store, 0600) byte-identical into the DMG (caught in
 // the 2026-10-08 payload audit; excluded in next.config.ts — this guard
 // makes a regression loud instead of silent).
-const subscriptionSecrets = fs.readdirSync(STANDALONE).filter((name) => /^(chatgpt|github-copilot|xai)-credentials\.json/.test(name));
-for (const secret of ["auth.json", ...subscriptionSecrets, ".env", ".env.local"]) {
+const credentialSecrets = fs.readdirSync(STANDALONE).filter((name) => /-credentials\.json/.test(name));
+for (const secret of ["auth.json", ...credentialSecrets, ".env", ".env.local"]) {
 	if (exists(path.join(STANDALONE, secret))) {
 		console.error(`[build-server] REFUSING: standalone contains ${secret} — dev secrets would ship in the app.`);
 		console.error("             Check outputFileTracingExcludes in next.config.ts.");
@@ -170,7 +170,6 @@ for (const asset of [
 	"src/server/session-query/worker.cjs", "src/server/session-query/sqlite.cjs", "src/server/session-query/grep.cjs",
 	"public/plugin-loader.js",
 	"public/fonts/cmunbx.ttf",
-	"public/siwc/chatgpt-logo-white.svg",
 	"public/worklets/pcm-capture.js",
 	"public/plugin-authoring/learnharness-plugins.zip",
 	"src/agent/system-prompt.md",
@@ -188,12 +187,7 @@ for (const asset of [
 	`${photon}/package.json`, `${photon}/photon_rs.js`, `${photon}/photon_rs_bg.wasm`,
 	...sourceFiles("node_modules/@puppeteer/browsers/lib/browser-data", /\.js$/),
 	...sourceFiles(`${pi}/providers/data`, /\.json$/),
-	...["load", "github-copilot", "xai", "device-code", "trusted-url"].map((file) => `${pi}/auth/oauth/${file}.js`),
-	`${pi}/utils/sleep.js`,
 	...fs.globSync("node_modules/@earendil-works/pi-agent-core/dist/**/*.json", { cwd: ROOT }),
-	"node_modules/gcp-metadata/package.json", "node_modules/gcp-metadata/build/src/index.js", "node_modules/gcp-metadata/build/src/gcp-residency.js",
-	"node_modules/json-bigint/package.json", "node_modules/json-bigint/index.js", "node_modules/json-bigint/lib/parse.js", "node_modules/json-bigint/lib/stringify.js",
-	"node_modules/bignumber.js/package.json", "node_modules/bignumber.js/bignumber.js",
 ].map((asset) => path.normalize(asset))) requireAsset(asset);
 
 // Canvas and resvg load platform-specific optional packages. Read their

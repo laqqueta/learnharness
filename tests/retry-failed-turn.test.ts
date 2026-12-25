@@ -24,7 +24,7 @@ assert.equal(process.env.NODE_ENV, "test", "Run with NODE_ENV=test; these tests 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-retry-failed-turn-"));
 process.env.LH_DATA_DIR = path.join(scratch, "data");
 process.env.LH_AUTH_FILE = path.join(scratch, "auth.json");
-process.env.OPENROUTER_API_KEY = "test-key-presence-gate";
+process.env.DEEPSEEK_API_KEY = "test-key-presence-gate";
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 
 const { SessionModel } = await import("../components/session-core.ts");
@@ -95,7 +95,7 @@ async function turn(engine: PiEngine, chatId: string, input: unknown, buildAgent
 
 function createConfiguredChat(title: string, kind?: "practice") {
 	const chat = chatStore.createChat(title, kind);
-	chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 	chatStore.saveTree(chat.id, { nodes: [{ id: "planet-order", title: "Planet order" }], edges: [], version: 1 });
 	return chat;
 }
@@ -438,7 +438,7 @@ describe("retained generations and Pi's native provider filtering", () => {
 describe("Retry refusal and revalidation", () => {
 	it("rejects an invalid Retry before provider gates, turn claims or writes", async () => {
 		const chat = chatStore.createChat("Test: retry refused before subscription refresh");
-		chatStore.saveSettings(chat.id, { model: { provider: "chatgpt", id: "not-a-fixture-model" } });
+		chatStore.saveSettings(chat.id, { model: { provider: "antigravity", id: "not-a-fixture-model" } });
 		const before = chatStore.getChat(chat.id)!;
 		rememberTurnFailure(chat.id, "Existing settlement notice");
 		const events: string[] = [];

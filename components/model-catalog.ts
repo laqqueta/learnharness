@@ -67,22 +67,22 @@ function fetchCatalog(revalidate = false, discoverAntigravity = true): void {
 		.finally(() => { if (generation === catalogGeneration) catalogInflight = undefined; });
 }
 
-/** Status copy for the explicit pi.dev refresh, shared by the Agent
- *  settings row and the model menu's no-match state. */
+/** Status copy for the explicit Antigravity model refresh, shared by the
+ *  Agent settings row and the model menu's no-match state. */
 export const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pending" | "failed", string> = {
-	pending: "Refreshing…",
-	updated: "Model catalog updated.",
-	unchanged: "No catalog changes found.",
-	"no-providers": "No configured providers support catalog refresh.",
-	failed: "Could not refresh. Your current catalog is still available.",
+	pending: "Refreshing Antigravity models…",
+	updated: "Antigravity models updated.",
+	unchanged: "No Antigravity model changes found.",
+	"no-providers": "Antigravity is not available to refresh.",
+	failed: "Could not refresh Antigravity models. Your current catalog is still available.",
 };
 
 /** Explicit user action (Agent settings row or the model menu's no-match
  *  state), separate from ordinary reads/rereads. */
-export async function refreshRemoteModelCatalog() {
+export async function refreshAntigravityModelCatalog() {
 	const generation = catalogGeneration;
 	const response = await fetch("/api/models", { method: "POST" });
-	if (!response.ok) throw new Error("Model catalog refresh failed");
+	if (!response.ok) throw new Error("Antigravity model refresh failed");
 	const { outcome, catalog } = await response.json() as ModelCatalogHttpRefreshResponse;
 	if (generation === catalogGeneration) {
 		catalogGeneration++;
@@ -95,6 +95,7 @@ export async function refreshRemoteModelCatalog() {
 	}
 	return outcome;
 }
+export const refreshRemoteModelCatalog = refreshAntigravityModelCatalog;
 
 export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefined; failed: boolean; refresh: () => void } {
 	const [snapshot, setSnapshot] = useState(() => ({ catalog: catalogCache, failed: catalogError }));
@@ -104,7 +105,7 @@ export function useModelCatalog(): { catalog: ModelCatalogHttpResponse | undefin
 		catalogReaders.add(read);
 		if (first) {
 			stopCatalogSignals = onSettingsSaved((section) => {
-				if (section === "keys" || section === "claudeCode" || section === "antigravity") {
+				if (section === "keys") {
 					catalogGeneration++; catalogInflight = undefined; catalogCache = undefined;
 					fetchCatalog();
 				} else if (section === "models") fetchCatalog(true);

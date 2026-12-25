@@ -59,19 +59,12 @@ export { runPiTurn, piTurnResponse, type PiTurnHandle, type PiTurnSpec } from ".
 export * from "./observability.ts";
 export { abortPluginWorkerActivity } from "./plugin-worker-activity.ts";
 export * from "./model-catalog.ts";
-export { refreshModelCatalog } from "./remote-model-catalog.ts";
-export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
 export { sessionCost } from "./pricing.ts";
 export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport, communityPluginCatalog } from "./plugins.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
-export { claudeCodeInstallationResponse } from "./claude-code.ts";
 export { antigravityInstallationResponse } from "./antigravity.ts";
-// The custom endpoint module (registers into piModels() + probes for models).
-// No import side effects; the boot sync lives in stores.ts.
-export * from "./custom-provider.ts";
-export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 export { supervisorStore, createSupervisorStore, type SupervisorStore } from "../store/supervisor.ts";
 export {
 	createSupervisorGate,

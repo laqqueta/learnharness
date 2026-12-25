@@ -4,14 +4,12 @@ import * as path from "node:path";
 import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type SimpleStreamOptions, type Usage } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { PiEngine } from "../agent/models.ts";
-import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
 import { rejectAntigravityStream } from "../agent/antigravity/provider.ts";
-import { markUnadmittedUsage, usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
+import { usageWasAdmitted } from "../agent/usage-admission.ts";
 import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.ts";
 import type { PluginInference, PluginInferenceOptions, PluginInferenceRequest } from "../core/plugins.ts";
 import type { ModelCatalogResponse } from "../core/contracts/models.ts";
-import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { providerKeyMissing } from "../core/settings.ts";
 import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-validation.ts";
 
@@ -21,7 +19,7 @@ export interface PluginInferenceDeps {
 	catalog(): ModelCatalogResponse | Promise<ModelCatalogResponse>;
 	prepareModel?(provider: string): Promise<void> | undefined;
 	providerKeyPresent(provider: string): boolean | Promise<boolean>;
-	engineForSpec(model: PluginModelSpec, background: boolean, lifecycle?: SubscriptionDispatchLifecycle): PiEngine | Promise<PiEngine>;
+	engineForSpec(model: PluginModelSpec, background?: boolean): PiEngine | Promise<PiEngine>;
 }
 export interface PluginInferenceAdapter {
 	inference: PluginInference;
@@ -29,7 +27,6 @@ export interface PluginInferenceAdapter {
 	onUsage(model: PluginModelSpec, usage: Usage): void;
 }
 const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const subscription = (provider: string) => provider === "chatgpt" || NATIVE_SUBSCRIPTIONS.some((p) => p.logicalId === provider);
 function abortError(): Error { return new DOMException("Plugin inference cancelled or disabled", "AbortError"); }
 function check(signal: AbortSignal): void { if (signal.aborted) throw abortError(); }
 /** Cancel the wait, not just the eventual transport. Removes listeners on every path. */
@@ -88,7 +85,7 @@ export function createPluginInference(
 		check(signal);
 		if (injected) return Promise.resolve(injected);
 		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts")]).then(([catalog, models, keys]) => ({
-			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: models.piEngineForSpec,
+			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: (model) => models.piEngineForSpec(model),
 			prepareModel: (provider) => provider === ANTIGRAVITY_PROVIDER ? catalog.refreshConnectionCatalog(provider) : undefined,
 		}));
 	};
@@ -147,28 +144,19 @@ export function createPluginInference(
 				let terminal = false;
 				let finalMessage: AssistantMessage | undefined;
 				const stopSource = () => { source?.end(finalMessage ?? failure(base, partial, true)); };
-				let admitted = !subscription(spec.provider);
-				const lifecycle: SubscriptionDispatchLifecycle = {
-					captured: () => { check(combined); },
-					beforeDispatch: () => { check(combined); admitted = true; },
-					noDispatch: () => { /* No admission is not a billed provider call. */ },
-				};
 				const finalize = (message: AssistantMessage) => {
-					if (!admitted) markUnadmittedUsage(message.usage);
 					terminal = true; finalMessage = message; finish(message);
 				};
 				try {
 					check(combined);
 					// Managed Agent passes private runtime hooks/options in its config;
 					// do NOT forward that bag to provider transports. Auth stays host-owned.
-					// sessionId is the host Agent's conversation id (stable across tool
-					// rounds). OpenCode Go will not route a request that omits it.
-					// Plugins still cannot set it: validatePluginInferenceOptions rejects it.
+					// Plugins still cannot set sessionId: validatePluginInferenceOptions rejects it.
 					const { temperature, maxTokens, cacheRetention, reasoning, thinkingBudgets, toolChoice, timeoutMs, maxRetries, maxRetryDelayMs, metadata, sessionId } = (runtime ?? {}) as SimpleStreamOptions;
 					const safe = optionsFor(Object.fromEntries(Object.entries({ temperature, maxTokens, cacheRetention, reasoning, thinkingBudgets, toolChoice, timeoutMs, maxRetries, maxRetryDelayMs, metadata, ...boundOptions }).filter(([, value]) => value !== undefined)));
 					if (safe.reasoning !== undefined && safe.reasoning !== base.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
 					const current = await available(spec, combined);
-					const engine = await bounded(current.engineForSpec(spec, classified === "background", lifecycle), combined);
+					const engine = await bounded(current.engineForSpec(spec, classified === "background"), combined);
 					if (engine.model.provider !== spec.provider || engine.model.id !== spec.id) throw new Error("Inference engine changed the explicitly selected model");
 					const providerOptions: SimpleStreamOptions = { ...safe, signal: combined, reasoning: engine.level === "off" ? undefined : engine.level, ...(typeof sessionId === "string" && sessionId.length > 0 ? { sessionId } : {}) };
 					source = engine.streamFn(engine.model, context, providerOptions);
@@ -215,11 +203,8 @@ export function createPluginInference(
 		if (model.provider === ANTIGRAVITY_PROVIDER) throw new Error("Antigravity (ACP) is not available for raw plugin inference (stream/complete).");
 		const engine = await bounded(engineFor(model, purpose), combined);
 		if (options.reasoning !== undefined && options.reasoning !== engine.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
-		// One-shot calls have no saved conversation. Own one routing identity per
-		// invocation (also stable across transport retries), never a plugin option.
-		// Claude Code must not retain/reuse a live process for a one-shot request.
-		const sessionId = model.provider === CLAUDE_CODE_PROVIDER ? undefined : randomUUID();
-		const source = engine.streamFn(engine.model, normalizeContext(request.context), { ...options, signal: combined, ...(sessionId ? { sessionId } : {}) });
+		const sessionId = randomUUID();
+		const source = engine.streamFn(engine.model, normalizeContext(request.context), { ...options, signal: combined, sessionId });
 		for await (const event of source) {
 			if (event.type === "done" || event.type === "error") {
 				const message = event.type === "done" ? event.message : event.error;

@@ -97,7 +97,7 @@ Accepted saves display acknowledged canonical values, including normalization/cl
 A later Escape outside the field can close Settings. Explicit rename/cancel workflows
 remain separate.
 
-Credential/custom-provider editors retain explicit Save/Cancel actions. Escape folds
+Credential editors retain explicit Save/Cancel actions. Escape folds
 the expanded editor without saving credentials or closing Settings, after a focused leaf
 or higher menu has its turn. Unsaved drafts survive folding and switching editors until
 Settings closes.

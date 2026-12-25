@@ -11,7 +11,7 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-coding-practice-flow-"));
 process.env.LH_DATA_DIR = path.join(root, "data");
 process.env.LH_AUTH_FILE = path.join(root, "auth.json");
-process.env.OPENROUTER_API_KEY = "isolated-presence-only";
+process.env.DEEPSEEK_API_KEY = "isolated-presence-only";
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw Error("Unexpected external network"); };
 // Exercise the same public backend API as a distinct community fixture; the
@@ -39,7 +39,7 @@ after(async () => { unregister(); await host.dispose(); globalThis.fetch = realF
 
 test("real coding registration poses once, processes revisions before continuation, and reveals only through native conclude", { timeout: 15000 }, async () => {
   const chat = chatStore.createChat("Isolated coding practice", "practice");
-  chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+  chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
   const practice = host.agentContributions({ chatId: chat.id, agent: "practice" }, ["problem", "conclude"]);
   const teacher = host.agentContributions({ chatId: chat.id, agent: "teacher" }, []);
   const prober = host.agentContributions({ chatId: chat.id, agent: "prober" }, []);

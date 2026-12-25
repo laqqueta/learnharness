@@ -37,7 +37,7 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 
 // The BYOK key-presence gate reads env-first (chat-flow.test.ts's idiom).
-process.env.OPENROUTER_API_KEY ??= "test-key-presence-gate";
+process.env.DEEPSEEK_API_KEY ??= "test-key-presence-gate";
 
 /** A valid problem pose — the slim schema: statement, mode, target,
  *  modelSolution (the commitment, which is also the reveal). */
@@ -70,7 +70,7 @@ after(() => {
 
 function createPracticeChat(title: string) {
 	const chat = chatStore.createChat(title, "practice");
-	chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 	createdChats.push(chat.id);
 	return chat;
 }

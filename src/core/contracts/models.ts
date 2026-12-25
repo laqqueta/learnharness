@@ -75,9 +75,8 @@ export interface ModelCatalogRefreshResponse {
 /** One row of the providers surface. */
 export interface CatalogProvider {
 	id: string;
-	/** Credential environment-variable name; empty for subscription/native CLI routes. */
+	/** Credential environment-variable name; empty for native ACP routes. */
 	envVar: string;
-	/** Host credential/connection availability flag, not a remote health check.
-	 * Custom keyless connections can be available without an API key. */
+	/** Host credential/connection availability flag, not a remote health check. */
 	keyPresent: boolean;
 }

@@ -209,12 +209,6 @@ export async function startDictationSession(config: DictationRunConfig, events: 
 		if (!response.ok || status.model?.state !== "ready") throw new DictationSetupError("Download the Parakeet speech model", "dictation");
 	} else if (config.engine === "custom") {
 		if (!config.customBaseUrl || !config.customModel) throw new DictationSetupError("Set up the transcription server", "dictation");
-	} else {
-		const keyId = config.engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY";
-		const response = await fetch("/api/keys", { signal });
-		const body = await response.json() as { keys?: { id: string; present: boolean }[] };
-		if (!response.ok || !Array.isArray(body.keys)) throw new Error("Could not check dictation credentials");
-		if (!body.keys.some(key => key.id === keyId && key.present)) throw new DictationSetupError(`Dictation needs ${config.engine === "openai" ? "an OpenAI" : "a Groq"} API key`, "dictation");
 	}
 	return batchSession(config, events);
 }

@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { ANTIGRAVITY_PROVIDER, CUSTOM_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, MODEL_SLOTS, type AuthKeyStatus, type ModelCatalogHttpResponse, type ModelCatalogResponse } from "@/src/core";
 import { classifyKeys, type ProviderKeyInfo } from "@/components/settings/keys-section";
 import { useModelCatalog } from "@/components/model-catalog";
 
@@ -29,13 +29,7 @@ export function hasProviderKey(
 	statuses: readonly AuthKeyStatus[],
 	providers: readonly ProviderKeyInfo[] | undefined,
 ): boolean {
-	// A stored custom-endpoint key counts too: classifyKeys drops it from
-	// providerRows (it has its own dedicated row), but a connected custom
-	// endpoint IS a way to run inference, so it clears the zero-keys gate.
-	return (
-		classifyKeys(statuses, providers).providerRows.some((s) => s.present) ||
-		statuses.some((s) => s.id === CUSTOM_PROVIDER.envVar && s.present)
-	);
+	return classifyKeys(statuses, providers).providerRows.some((s) => s.present);
 }
 
 /** Completeness is saved identity, not current provider availability. */

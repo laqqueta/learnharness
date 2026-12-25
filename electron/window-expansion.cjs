@@ -10,7 +10,7 @@ function expansionWidth(currentWidth, minimumCssWidth, zoomFactor, workAreaWidth
 	const inset = Number.isFinite(contentWidth) && contentWidth > 0 ? Math.max(0, currentWidth - contentWidth) : 0;
 	return Math.max(currentWidth, Math.min(Math.ceil(minimumCssWidth * zoomFactor + inset), Math.floor(workAreaWidth)));
 }
-const { trustedSender } = require("./chatgpt-ipc.cjs");
+const { trustedSender } = require("./desktop-api.cjs");
 function expandAppWindow(event, minimumCssWidth, { BrowserWindow, screen, trustedAppWindows, origin, sidebarThreshold }) {
 	const win = BrowserWindow.fromWebContents(event.sender);
 	if (!win || !trustedAppWindows.has(win) || !trustedSender(event, origin, BrowserWindow)) return;

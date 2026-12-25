@@ -125,7 +125,7 @@ test("external native backend composes host, inference, persistent managed input
 		catalog: () => structuredClone(catalog), providerKeyPresent: () => true,
 		engineForSpec: (model, background) => ({ model: { api: "fixture", provider: model.provider, id: model.id } as never, level: "off", streamFn: (_model, context, options) => {
 			const index = calls.length;
-			calls.push({ background, context: structuredClone(context) });
+			calls.push({ background: Boolean(background), context: structuredClone(context) });
 			const stream = new AssistantMessageEventStream();
 			if (index === 0) {
 				void questionGate.then(() => {

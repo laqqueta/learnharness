@@ -14,24 +14,20 @@ Object.assign(globalThis, { window: dom.window, document: dom.window.document, E
 const originalFetch = globalThis.fetch;
 let root: Root | undefined, host: HTMLDivElement | undefined;
 const button = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-check-again"]');
-const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!;
 const label = () => document.querySelector('[role="status"]')?.textContent;
-function fixture(failSave = false) {
+function fixture(opts: { catalogError?: string } = {}) {
 	const calls: string[] = [];
-	let on = false;
 	globalThis.fetch = (async (url, init) => {
 		calls.push(`${init?.method ?? "GET"} ${url}`);
-		if (url === "/api/settings") return Response.json({ settings: { version: 1, ...(on ? { antigravity: { enabled: true } } : {}) } });
-		if (url === "/api/settings/antigravity") {
-			assert.equal(init?.method, "PUT");
-			if (failSave) return new Response(null, { status: 500 });
-			on = JSON.parse(String(init?.body)).enabled;
-			return Response.json({ settings: { version: 1, antigravity: { enabled: on } } });
-		}
-		assert(on, "disabled Antigravity must not probe");
 		assert.equal(new Headers(init?.headers).get("x-learnharness-antigravity"), "1");
 		assert.equal(init?.cache, "no-store");
-		if (url === "/api/antigravity?refresh=cached") return Response.json({ state: "update-required", version: "1.5.28-rc.1", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION });
+		if (url === "/api/antigravity?refresh=cached") {
+			return Response.json(
+				opts.catalogError
+					? { state: "meets-minimum", version: "1.5.28", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, catalogError: opts.catalogError }
+					: { state: "update-required", version: "1.5.28-rc.1", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION },
+			);
+		}
 		assert.equal(url, "/api/antigravity");
 		return Response.json({ state: "meets-minimum", version: "1.5.28", minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, modelCount: 2 });
 	}) as typeof fetch;
@@ -46,21 +42,19 @@ afterEach(async () => {
 	globalThis.fetch = originalFetch;
 });
 
-test("initial off toggle hides the enabled-only native permissions caveat and discovery", () => {
+test("always-on SSR renders Antigravity status surface without an enable toggle", () => {
 	const html = renderToStaticMarkup(<AntigravityInstallationStatus />);
-	assert.match(html, /aria-checked="false"/);
-	assert(!html.includes("LearnHarness approval"));
-	assert(!html.includes("Check again"));
+	assert.ok(!html.includes('role="switch"'), "Antigravity is always-on; no opt-in switch");
+	assert.ok(html.includes("Antigravity (ACP)"));
+	assert.ok(html.includes("Check again"));
+	assert.ok(html.includes("LearnHarness approval"));
 });
 
-test("missing opt-in is off, persisted enable precedes version check, explicit recheck refreshes metadata, and off hides status", async () => {
+test("mounts directly with cached check, renders caveats, and explicit recheck refreshes metadata", async () => {
 	const calls = fixture(); await mount();
-	assert.equal(toggle().getAttribute("aria-checked"), "false"); assert(!button());
-	assert.deepEqual(calls, ["GET /api/settings"]);
-	await act(async () => toggle().click());
-	assert.equal(toggle().getAttribute("aria-checked"), "true");
+	assert.equal(document.querySelector('[role="switch"]'), null);
+	assert.deepEqual(calls, ["GET /api/antigravity?refresh=cached"]);
 	assert.equal(label(), "Version 1.5.28-rc.1 · update required");
-	assert(calls.indexOf("PUT /api/settings/antigravity") < calls.indexOf("GET /api/antigravity?refresh=cached"));
 	assert.match(document.body.textContent ?? "", /Requires v1\.5\.28\+/);
 	assert.match(document.body.textContent ?? "", /no background process required/);
 	assert.match(document.body.textContent ?? "", /not a guarantee of quota or successful inference/);
@@ -70,18 +64,13 @@ test("missing opt-in is off, persisted enable precedes version check, explicit r
 	assert.equal(document.querySelector("a")?.getAttribute("href"), "https://antigravity.google/docs/getting-started");
 	await act(async () => button()!.click());
 	assert.equal(label(), "Version 1.5.28 · 2 models discovered");
-	await act(async () => toggle().click());
-	assert.equal(toggle().getAttribute("aria-checked"), "false"); assert(!button()); assert.equal(label(), undefined);
-	assert(!(document.body.textContent ?? "").includes("LearnHarness approval"));
-	assert.equal(calls.filter(call => call.startsWith("GET /api/antigravity")).length, 2);
+	assert.deepEqual(calls, ["GET /api/antigravity?refresh=cached", "GET /api/antigravity"]);
 });
 
-test("failed opt-in stays off and never probes", async () => {
-	const calls = fixture(true); await mount();
-	await act(async () => toggle().click());
-	assert.equal(toggle().getAttribute("aria-checked"), "false"); assert(!button());
-	assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not save/);
-	assert(!calls.some(call => call.startsWith("GET /api/antigravity")));
+test("catalogError renders in an alert without misreporting discovered model access", async () => {
+	fixture({ catalogError: "Discovery failed" }); await mount();
+	assert.equal(label(), "Version 1.5.28 · meets minimum");
+	assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Discovery failed/);
 });
 
 test("installation status does not claim model access merely from the minimum version", () => {

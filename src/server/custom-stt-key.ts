@@ -2,7 +2,33 @@ import { normalizeBaseUrl } from "../core/settings.ts";
 import { readSettings } from "../store/settings.ts";
 import { readCustomSttAuth, writeCustomSttAuth } from "../store/auth.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
-import { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
+
+class SttBodyLimitError extends Error {}
+
+async function readBoundedJson(message: Request, limit: number): Promise<unknown> {
+	if (Number(message.headers.get("content-length")) > limit) {
+		await message.body?.cancel();
+		throw new SttBodyLimitError("JSON body exceeds the allowed byte limit");
+	}
+	const reader = message.body?.getReader();
+	if (!reader) throw new SyntaxError("Missing JSON body");
+	const decoder = new TextDecoder();
+	let text = "";
+	let bytes = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			bytes += value.byteLength;
+			if (bytes > limit) throw new SttBodyLimitError("JSON body exceeds the allowed byte limit");
+			text += decoder.decode(value, { stream: true });
+		}
+		return JSON.parse(text + decoder.decode());
+	} finally {
+		await reader.cancel().catch(() => undefined);
+		reader.releaseLock();
+	}
+}
 
 const response = (body: object, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const currentBaseUrl = () => readSettings()?.dictation?.customBaseUrl ?? "";
@@ -48,7 +74,7 @@ export async function customSttKeyMutation(request: Request): Promise<Response> 
 		} else return response({ message: "Unsupported method." }, 405);
 		return response({ keyPresent: Boolean(customSttKey(normalized)) });
 	} catch (error) {
-		if (error instanceof CustomBodyLimitError) return response({ message: "Credential request is too large." }, 413);
+		if (error instanceof SttBodyLimitError) return response({ message: "Credential request is too large." }, 413);
 		if (error instanceof SyntaxError) return response({ message: "Invalid JSON." }, 400);
 		return response({ message: "Unable to save the custom transcription credential." }, 500);
 	}

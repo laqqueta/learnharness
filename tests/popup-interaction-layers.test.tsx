@@ -216,6 +216,8 @@ test("separate popup registration ref preserves legacy metadata outside-pointer 
 	assert.equal(document.querySelector('[data-testid="metadata-panel"]'), null, "do not silently fix the separately deferred metadata containment behavior");
 }));
 
+import { ANTIGRAVITY_MINIMUM_VERSION } from "../src/core/contracts/antigravity.ts";
+
 function KeysSettings() {
 	const [open, setOpen] = useState(true);
 	return <HostDialog open={open} onClose={() => { setOpen(false); return "closed"; }} aria-label="Settings"><KeysSection /></HostDialog>;
@@ -229,10 +231,6 @@ async function type(id: string, value: string) {
 		input.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
 }
-async function chooseProvider(id: string) {
-	await click('[data-testid="add-provider"]');
-	await click(`[data-testid="provider-option-${id}"]`);
-}
 function mockKeys() {
 	const original = globalThis.fetch;
 	const writes: { path: string; body: unknown }[] = [];
@@ -242,92 +240,68 @@ function mockKeys() {
 			writes.push({ path, body: JSON.parse(String(init.body)) });
 			return Response.json({ ok: true });
 		}
+		if (path.startsWith("/api/antigravity")) return Response.json({ state: "not-found", version: null, minimumVersion: ANTIGRAVITY_MINIMUM_VERSION });
 		if (path === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
-		if (path.startsWith("/api/custom-provider")) return Response.json({ baseUrl: "http://fixture.invalid/v1", authMode: "keyless", keySource: "none", keyPresent: false, models: [{ id: "fixture-model" }], overrides: {}, manualModels: [] }, { headers: { etag: '"fixture"' } });
 		return Response.json({ keys: [], providers: [
-			{ id: "alpha", envVar: "ALPHA_API_KEY", label: "Alpha" }, { id: "beta", envVar: "BETA_API_KEY", label: "Beta" },
+			{ id: "deepseek", envVar: "DEEPSEEK_API_KEY", label: "DeepSeek" },
 		] });
 	};
 	return { writes, restore: () => { globalThis.fetch = original; } };
 }
 
-test("Keys popup precedes editor Escape; per-provider drafts last until Settings closes, with explicit Save/Cancel unchanged", async () => withDom(async (controller, render) => {
+test("Keys editor Escape precedes Settings dialog; row drafts last until Settings closes, with explicit Save/Cancel unchanged", async () => withDom(async (controller, render) => {
 	const mock = mockKeys();
 	try {
 		await render(<KeysSettings />);
 		assert.equal(byTest("group-provider-keys").parentElement?.className, "contents", "ownership metadata must not remove SettingsSection's existing flex gaps between groups");
-		await chooseProvider("alpha");
-		await type("key-alpha-input", "draft-alpha");
-		const alpha = byTest("key-alpha-input") as HTMLInputElement;
-		await click('[data-testid="add-provider"]');
-		await key(controller(), byTest("provider-search"), "Escape");
-		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
-		assert.equal(byTest("key-alpha-editor").hidden, false, "child popup closes before the editor folds");
-		await key(controller(), alpha, "Escape");
-		assert.equal(byTest("key-alpha-editor").hidden, true);
-		assert.equal(controller().isElementEligible(alpha), false);
+		assert.equal(document.querySelector('[data-testid="add-provider"]'), null);
+		assert.equal(document.querySelector('[data-testid="custom-endpoint-row-btn"]'), null);
+		await click('[data-testid="key-deepseek_api_key-row"]');
+		await type("key-deepseek_api_key-input", "draft-deepseek");
+		const deepseek = byTest("key-deepseek_api_key-input") as HTMLInputElement;
+		await key(controller(), deepseek, "Escape");
+		assert.equal(document.querySelector('[data-testid="key-deepseek_api_key-editor"]'), null, "Escape folds the active row editor before closing Settings");
 		assert(document.querySelector('[role="dialog"]'));
-		await chooseProvider("beta");
-		const beta = byTest("key-beta-input") as HTMLInputElement;
-		assert.equal(beta.value, "", "provider A's typing never leaks to B");
-		assert.equal(document.activeElement, beta);
-		await type("key-beta-input", "draft-beta");
-		await chooseProvider("alpha");
-		assert.equal(byTest("key-alpha-input"), alpha, "same cached editor/input instance");
-		assert.equal(alpha.value, "draft-alpha");
-		assert.equal(beta.value, "draft-beta");
-		assert.equal(byTest("key-beta-editor").hidden, true);
-		assert.equal(document.activeElement, alpha, "only the explicitly reopened editor regains typing focus");
-		assert.equal(mock.writes.length, 0, "Escape, provider switches and reopening cannot save credentials");
-		await click('[data-testid="key-alpha-cancel"]');
-		assert.equal(document.querySelector('[data-testid="key-alpha-input"]'), null, "Add-provider Cancel keeps its old discard behavior");
-		await chooseProvider("alpha");
-		assert.equal((byTest("key-alpha-input") as HTMLInputElement).value, "");
-		await type("key-alpha-input", "saved-alpha");
-		await click('[data-testid="key-alpha-save"]');
-		assert.deepEqual(mock.writes, [{ path: "/api/keys/ALPHA_API_KEY", body: { value: "saved-alpha" } }]);
-		assert.equal(document.querySelector('[data-testid="key-alpha-input"]'), null);
-		await chooseProvider("beta");
-		assert.equal((byTest("key-beta-input") as HTMLInputElement).value, "draft-beta");
-		await key(controller(), byTest("key-beta-input"), "Escape");
+		await click('[data-testid="key-deepgram_api_key-row"]');
+		const deepgram = byTest("key-deepgram_api_key-input") as HTMLInputElement;
+		assert.equal(deepgram.value, "", "provider A's typing never leaks to B");
+		await type("key-deepgram_api_key-input", "draft-deepgram");
+		await click('[data-testid="key-deepseek_api_key-row"]');
+		assert.equal((byTest("key-deepseek_api_key-input") as HTMLInputElement).value, "draft-deepseek");
+		assert.equal(document.querySelector('[data-testid="key-deepgram_api_key-editor"]'), null);
+		assert.equal(mock.writes.length, 0, "Escape, row switches and reopening cannot save credentials");
+		await click('[data-testid="key-deepseek_api_key-cancel"]');
+		assert.equal(document.querySelector('[data-testid="key-deepseek_api_key-editor"]'), null);
+		await click('[data-testid="key-deepseek_api_key-row"]');
+		assert.equal((byTest("key-deepseek_api_key-input") as HTMLInputElement).value, "draft-deepseek");
+		await type("key-deepseek_api_key-input", "saved-deepseek");
+		await click('[data-testid="key-deepseek_api_key-save"]');
+		assert.deepEqual(mock.writes, [{ path: "/api/keys/DEEPSEEK_API_KEY", body: { value: "saved-deepseek" } }]);
+		assert.equal(document.querySelector('[data-testid="key-deepseek_api_key-editor"]'), null);
+		await click('[data-testid="key-deepgram_api_key-row"]');
+		assert.equal((byTest("key-deepgram_api_key-input") as HTMLInputElement).value, "draft-deepgram");
+		await key(controller(), byTest("key-deepgram_api_key-input"), "Escape");
 		await key(controller(), document.body, "Escape");
 		assert.equal(document.querySelector('[role="dialog"]'), null);
 		await render(<KeysSettings key="fresh-settings" />);
-		await chooseProvider("beta");
-		assert.equal((byTest("key-beta-input") as HTMLInputElement).value, "", "Settings unmount destroys the draft cache");
+		await click('[data-testid="key-deepgram_api_key-row"]');
+		assert.equal((byTest("key-deepgram_api_key-input") as HTMLInputElement).value, "", "Settings unmount destroys the draft cache");
 	} finally { mock.restore(); }
 }));
 
-test("Keys custom and ordinary row drafts survive editor-first Escape even with focus elsewhere", async () => withDom(async (controller, render) => {
+test("Keys ordinary row drafts survive editor-first Escape even with focus elsewhere", async () => withDom(async (controller, render) => {
 	const mock = mockKeys();
 	try {
 		await render(<KeysSettings />);
-		await click('[data-testid="custom-endpoint-row-btn"]');
-		await type("custom-baseurl-input", "http://draft.invalid/v1");
-		await type("custom-models-input", "draft-model");
-		await click('[data-testid="custom-auth-mode"]');
-		await click('[data-testid="custom-auth-mode-menu"] [value="apiKey"]');
-		await type("custom-key-input", "unsaved-custom-key");
-		const customInput = byTest("custom-baseurl-input");
+		await click('[data-testid="key-deepseek_api_key-row"]');
+		await type("key-deepseek_api_key-input", "unsaved-deepseek-key");
 		await key(controller(), document.querySelector('[data-testid="group-search"]')!, "Escape");
-		assert(customInput.closest("[hidden][inert]"));
+		assert.equal(document.querySelector('[data-testid="key-deepseek_api_key-editor"]'), null);
 		assert(document.querySelector('[role="dialog"]'), "an open editor owns Escape even when focus is elsewhere in Settings");
-		await chooseProvider("beta");
-		assert.equal(controller().isElementEligible(customInput), false);
-		await key(controller(), byTest("key-beta-input"), "Escape");
-		await click('[data-testid="custom-endpoint-row-btn"]');
-		assert.equal(byTest("custom-baseurl-input"), customInput);
-		assert.equal((customInput as HTMLInputElement).value, "http://draft.invalid/v1");
-		assert.equal((byTest("custom-models-input") as HTMLInputElement).value, "draft-model");
-		assert.equal((byTest("custom-key-input") as HTMLInputElement).value, "unsaved-custom-key");
-		assert.equal(document.activeElement, customInput);
+		await click('[data-testid="key-deepseek_api_key-row"]');
+		assert.equal((byTest("key-deepseek_api_key-input") as HTMLInputElement).value, "unsaved-deepseek-key");
 		assert.equal(mock.writes.length, 0);
-		await click('[data-testid="custom-cancel"]');
-		assert.equal(document.querySelector('[data-testid="custom-endpoint-editor"]'), null);
-		await click('[data-testid="custom-endpoint-row-btn"]');
-		assert.equal((byTest("custom-baseurl-input") as HTMLInputElement).value, "http://fixture.invalid/v1");
-		assert.equal((byTest("custom-models-input") as HTMLInputElement).value, "");
-		await key(controller(), byTest("custom-baseurl-input"), "Escape");
+		await key(controller(), byTest("key-deepseek_api_key-input"), "Escape");
 		await click('[data-testid="key-deepgram_api_key-row"]');
 		await type("key-deepgram_api_key-input", "ordinary-row-draft");
 		await click('[data-testid="key-deepgram_api_key-cancel"]');
@@ -348,10 +322,11 @@ test("ordinary credential mutations keep drafts and signal only acknowledged sav
 	const unsubscribe = onSettingsSaved(section => { if (section === "keys") signals++; });
 	globalThis.fetch = async (input, init) => {
 		const path = String(input);
+		if (path.startsWith("/api/antigravity")) return Response.json({ state: "not-found", version: null, minimumVersion: ANTIGRAVITY_MINIMUM_VERSION });
 		if (path === "/api/settings") return Response.json({ settings: { version: 1, dictation: { engine: "deepgram" } }, dictationEngine: "deepgram" });
 		if (path === "/api/keys") {
 			reads++;
-			return Response.json({ keys: [{ id: "DEEPGRAM_API_KEY", info: null, present, masked: present ? "…test (40 chars)" : null, source: present ? "file" : "none", shadowedByEnv: false }], providers: [{ id: "alpha", envVar: "ALPHA_API_KEY", label: "Alpha" }] });
+			return Response.json({ keys: [{ id: "DEEPGRAM_API_KEY", info: null, present, masked: present ? "…test (40 chars)" : null, source: present ? "file" : "none", shadowedByEnv: false }], providers: [{ id: "deepseek", envVar: "DEEPSEEK_API_KEY", label: "DeepSeek" }] });
 		}
 		if (path.startsWith("/api/keys/") && init?.method) {
 			writes.push({ method: init.method, path, body: init.body ? JSON.parse(String(init.body)) : null });
@@ -397,19 +372,19 @@ test("ordinary credential mutations keep drafts and signal only acknowledged sav
 		assert.equal(signals, 2);
 		assert.deepEqual(writes.slice(0, 6).map(write => write.method), ["PUT", "DELETE", "PUT", "DELETE", "PUT", "DELETE"]);
 
-		await chooseProvider("alpha");
-		await type("key-alpha-input", "synthetic-new-provider");
+		await click('[data-testid="key-deepseek_api_key-row"]');
+		await type("key-deepseek_api_key-input", "synthetic-new-provider");
 		outcome = "http";
-		await click('[data-testid="key-alpha-save"]');
-		assert.equal(byTest("key-alpha-error").textContent, storageError);
+		await click('[data-testid="key-deepseek_api_key-save"]');
+		assert.equal(byTest("key-deepseek_api_key-error").textContent, storageError);
 		outcome = "network";
-		await click('[data-testid="key-alpha-save"]');
-		assert.match(byTest("key-alpha-error").textContent ?? "", /Could not confirm save/);
-		assert.equal((byTest("key-alpha-input") as HTMLInputElement).value, "synthetic-new-provider");
+		await click('[data-testid="key-deepseek_api_key-save"]');
+		assert.match(byTest("key-deepseek_api_key-error").textContent ?? "", /Could not confirm save/);
+		assert.equal((byTest("key-deepseek_api_key-input") as HTMLInputElement).value, "synthetic-new-provider");
 		assert.equal(signals, 2);
 		outcome = "ok";
-		await click('[data-testid="key-alpha-save"]');
-		assert.equal(document.querySelector('[data-testid="key-alpha-input"]'), null);
+		await click('[data-testid="key-deepseek_api_key-save"]');
+		assert.equal(document.querySelector('[data-testid="key-deepseek_api_key-input"]'), null);
 		assert.equal(signals, 3);
 	} finally { unsubscribe(); globalThis.fetch = originalFetch; }
 }));

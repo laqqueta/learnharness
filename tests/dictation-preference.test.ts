@@ -11,9 +11,9 @@ test("engine and language saves preserve the entire confirmed dictation section"
 	});
 	await store.getConfig();
 	assert.equal(await store.save("pl"), true);
-	assert.equal(await store.savePatch({ engine: "groq", groqModel: "whisper-large-v3" }), true);
-	assert.deepEqual(section, { engine: "groq", language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech", groqModel: "whisper-large-v3" });
-	assert.equal((await store.getConfig()).engine, "groq");
+	assert.equal(await store.savePatch({ engine: "parakeet" }), true);
+	assert.deepEqual(section, { engine: "parakeet", language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech" });
+	assert.equal((await store.getConfig()).engine, "parakeet");
 });
 
 test("a failed engine switch never records under the previous engine", async () => {

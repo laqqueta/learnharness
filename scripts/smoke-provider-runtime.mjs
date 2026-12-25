@@ -1,8 +1,10 @@
 /**
- * OFFLINE native Pi Google/Bedrock initialization gate (no generation or provider calls).
- * Unlike /api/models, this traverses Pi's lazy adapters and constructs real SDK clients.
- * The real onPayload hook throws a unique sentinel BEFORE SDK request dispatch.
- * All file modules must resolve inside the payload, including nested dependencies.
+ * OFFLINE provider runtime initialization gate (no generation, no network, no subprocess spawns).
+ * Verifies inside the curated .next/standalone payload:
+ *   1) DeepSeek Pi provider (`deepseekProvider()` / `openai-completions`) resolves strictly
+ *      inside standalone and reaches `onPayload` before any network dispatch.
+ *   2) Antigravity ACP runtime bundles & `@earendil-works/pi-agent-core` resolve cleanly
+ *      inside standalone while retired provider API routes are absent.
  *
  * node scripts/smoke-provider-runtime.mjs [--standalone <dir>] [--runtime <Node/Electron>]
  */
@@ -28,18 +30,20 @@ export function verifyProviderRuntime(standalone, runtime = process.execPath) {
 		if (result.status !== 0 || result.error) {
 			throw new Error(`provider runtime probe failed (${result.error?.message ?? result.status}):\n${result.stdout ?? ""}${result.stderr ?? ""}`);
 		}
-		assert.match(result.stdout, /native Pi Google initialization passed/, "probe exited without success marker");
+		assert.match(result.stdout, /DeepSeek \+ Antigravity standalone initialization passed/, "probe exited without success marker");
 		process.stdout.write(result.stdout);
 	} finally { fs.rmSync(home, { recursive: true, force: true }); }
 }
 
-// Dedicated child only: nothing delegates to a live transport, even if the SDK
-// changes its fetch path. Count attempts as well: a swallowed guard error fails.
-function closeNetwork() {
-	let attempts = 0;
-	const deny = () => { attempts++; throw new Error("OFFLINE provider gate: network forbidden"); };
-	globalThis.fetch = deny;
-	globalThis.WebSocket = class { constructor() { deny(); } };
+// Dedicated child only: forbid all network and subprocess spawn attempts.
+// Count attempts as well so a swallowed guard error still fails the gate.
+function closeNetworkAndSpawns() {
+	let networkAttempts = 0;
+	let spawnAttempts = 0;
+	const denyNetwork = () => { networkAttempts++; throw new Error("OFFLINE provider gate: network forbidden"); };
+	const denySpawn = () => { spawnAttempts++; throw new Error("OFFLINE provider gate: subprocess spawn forbidden"); };
+	globalThis.fetch = denyNetwork;
+	globalThis.WebSocket = class { constructor() { denyNetwork(); } };
 	const require = createRequire(import.meta.url);
 	for (const [name, methods] of [
 		["http", ["request", "get"]], ["https", ["request", "get"]],
@@ -48,16 +52,23 @@ function closeNetwork() {
 		["dns", ["lookup", "resolve", "resolve4", "resolve6", "resolveAny", "reverse"]],
 		["dns/promises", ["lookup", "resolve", "resolve4", "resolve6", "resolveAny", "reverse"]],
 	]) {
-		const module = require(`node:${name}`);
-		for (const method of methods) module[method] = deny;
+		const mod = require(`node:${name}`);
+		for (const method of methods) mod[method] = denyNetwork;
 	}
-	require("node:net").Socket.prototype.connect = deny;
+	require("node:net").Socket.prototype.connect = denyNetwork;
+	const childProcess = require("node:child_process");
+	for (const method of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]) {
+		childProcess[method] = denySpawn;
+	}
 	syncBuiltinESMExports();
-	return () => assert.equal(attempts, 0, "SDK attempted network access");
+	return () => {
+		assert.equal(networkAttempts, 0, "provider runtime attempted network access");
+		assert.equal(spawnAttempts, 0, "provider runtime attempted subprocess spawn");
+	};
 }
 
 async function probe(standalone) {
-	const noNetwork = closeNetwork();
+	const assertOffline = closeNetworkAndSpawns();
 	const root = fs.realpathSync(standalone);
 	const inside = (file) => {
 		const relative = path.relative(root, fs.realpathSync(file));
@@ -76,76 +87,74 @@ async function probe(standalone) {
 		},
 	});
 	try {
-		// Pi is an explicit server external. Import its shipped public entry and
-		// factories, never the checkout's module or a direct/fake Google adapter.
+		// 1) DeepSeek Pi provider strictly inside standalone.
 		const entry = pathToFileURL(path.join(root, "node_modules/@earendil-works/pi-ai/dist/index.js"));
 		const { createModels } = await import(entry.href);
-		// Keep every native chat implementation evaluable in the standalone
-		// payload even though the custom-provider UI intentionally exposes one API.
-		for (const api of ["anthropic-messages", "openai-completions", "openai-responses", "openai-codex-responses", "azure-openai-responses", "google-generative-ai", "google-vertex", "bedrock-converse-stream", "mistral-conversations", "pi-messages"]) {
-			const implementation = await import(new URL(`api/${api}.js`, entry).href);
-			assert.equal(typeof implementation.streamSimple, "function", `${api}: native implementation missing`);
-		}
-		noNetwork();
-		console.log("[smoke-provider-runtime] all 10 native chat implementations evaluated offline");
+		const openaiCompletions = await import(new URL("api/openai-completions.js", entry).href);
+		assert.equal(typeof openaiCompletions.streamSimple, "function", "openai-completions native implementation missing");
+
+		const { deepseekProvider } = await import(new URL("providers/deepseek.js", entry).href);
+		const provider = deepseekProvider();
 		const models = createModels();
-		for (const [name, factory, api, label] of [
-			["google", "googleProvider", "google-generative-ai", "Google"],
-			["opencode", "opencodeProvider", "google-generative-ai", "Google"],
-			["opencode-go", "opencodeGoProvider", "google-generative-ai", "Google"],
-			["amazon-bedrock", "amazonBedrockProvider", "bedrock-converse-stream", "Bedrock"],
-		]) {
-			const provider = (await import(new URL(`providers/${name}.js`, entry).href))[factory]();
-			models.setProvider(provider);
-			const model = provider.getModels().find((candidate) => candidate.api === api);
-			assert.ok(model, `${name}: missing ${api} catalog model`);
-			const sentinel = `LH_OFFLINE_ON_PAYLOAD_${randomUUID()}`;
-			let reached = 0;
-			const result = await models.streamSimple(model, { messages: [{ role: "user", content: "Offline initialization only", timestamp: 0 }] }, {
+		models.setProvider(provider);
+		assert.deepEqual(models.getProviders().map((p) => p.id), ["deepseek"], "expected deepseek as sole registered Pi provider");
+
+		const model = provider.getModels().find((candidate) => candidate.api === "openai-completions");
+		assert.ok(model, "deepseek: missing openai-completions catalog model");
+		const sentinel = `LH_OFFLINE_ON_PAYLOAD_${randomUUID()}`;
+		let reached = 0;
+		const result = await models.streamSimple(
+			model,
+			{ messages: [{ role: "user", content: "Offline initialization only", timestamp: 0 }] },
+			{
 				apiKey: "dummy-offline-provider-gate-not-a-key",
 				onPayload(payload, selected) {
-					assert.equal(selected.api, api);
+					assert.equal(selected.api, "openai-completions");
+					assert.equal(selected.provider, "deepseek");
 					assert.ok(payload && typeof payload === "object");
 					reached++;
 					throw new Error(sentinel);
 				},
-			}).result();
-			assert.equal(reached, 1, `${name}: did not reach onPayload: ${result.errorMessage}`);
-			assert.equal(result.stopReason, "error");
-			assert.equal(result.errorMessage, sentinel, `${name}: unexpected initialization error`);
-			noNetwork();
-			console.log(`[smoke-provider-runtime] ${name}: native lazy ${label} adapter reached onPayload; generation stopped`);
+			},
+		).result();
+		assert.equal(reached, 1, `deepseek: did not reach onPayload: ${result.errorMessage}`);
+		assert.equal(result.stopReason, "error");
+		assert.equal(result.errorMessage, sentinel, "deepseek: unexpected initialization error");
+		assertOffline();
+		console.log(`[smoke-provider-runtime] deepseek: openai-completions adapter reached onPayload (${provider.getModels().length} models)`);
+
+		// 2) Antigravity ACP runtime dependencies & standalone route bundles.
+		const agentCoreEntry = pathToFileURL(path.join(root, "node_modules/@earendil-works/pi-agent-core/dist/index.js"));
+		const agentCore = await import(agentCoreEntry.href);
+		assert.equal(typeof agentCore.Agent, "function", "pi-agent-core Agent missing in standalone");
+
+		const apiRoot = path.join(root, ".next/server/app/api");
+		for (const requiredRoute of ["antigravity/route.js", "models/route.js", "keys/route.js"]) {
+			const routeFile = path.join(apiRoot, requiredRoute);
+			assert.ok(fs.statSync(routeFile, { throwIfNoEntry: false })?.isFile(), `standalone route missing: api/${requiredRoute}`);
 		}
-		// Exercise the public lazy OAuth surface offline. toAuth evaluates the
-		// real flow module and its imports but neither logs in nor refreshes.
-		for (const [name, factory] of [["github-copilot", "githubCopilotProvider"], ["xai", "xaiProvider"]]) {
-			const provider = (await import(new URL(`providers/${name}.js`, entry).href))[factory]();
-			const credential = { type: "oauth", access: name === "github-copilot" ? "tid=offline;proxy-ep=proxy.individual.githubcopilot.com;" : "offline-xai-oauth-not-a-token", refresh: "offline-refresh-not-a-token", expires: Date.now() + 3600000, availableModelIds: provider.getModels().map((model) => model.id) };
-			const auth = await provider.auth.oauth.toAuth(credential);
-			assert.equal(auth.apiKey, credential.access);
-			if (name === "github-copilot") assert.equal(auth.baseUrl, "https://api.individual.githubcopilot.com");
-			const seenApis = new Set();
-			for (const model of provider.getModels()) {
-				if (seenApis.has(model.api)) continue;
-				seenApis.add(model.api);
-				const sentinel = `LH_OFFLINE_SUBSCRIPTION_${randomUUID()}`;
-				let reached = 0;
-				const result = await provider.streamSimple({ ...model, ...(auth.baseUrl ? { baseUrl: auth.baseUrl } : {}) }, { messages: [{ role: "user", content: "Offline initialization only", timestamp: 0 }] }, {
-					...auth, maxRetries: 0, onPayload() { reached++; throw new Error(sentinel); },
-				}).result();
-				assert.equal(reached, 1, `${name}/${model.api}: ${result.errorMessage}`);
-				assert.equal(result.errorMessage, sentinel);
-			}
-			noNetwork();
-			console.log(`[smoke-provider-runtime] ${name}: public native OAuth and ${seenApis.size} transport APIs initialized offline`);
+		for (const retiredRoute of ["claude-code", "custom-provider", "subscriptions"]) {
+			assert.equal(fs.existsSync(path.join(apiRoot, retiredRoute)), false, `retired route still present in standalone: api/${retiredRoute}`);
 		}
-		// Resolution/evaluation, not folder-exists checks. This also covers the
-		// previously missing transitive edge and permits legitimate nested deps.
-		for (const name of ["@google/genai", "google-auth-library", "gcp-metadata", "json-bigint", "bignumber.js"]) {
-			assert.ok([...loaded].some((file) => file.includes(`${path.sep}node_modules${path.sep}${name.replaceAll("/", path.sep)}${path.sep}`)),
-				`Google runtime chain was not loaded: ${name}`);
+		// Verify Antigravity ACP runtime & route chunks exist inside standalone without spawning agy.
+		const chunksDir = path.join(root, ".next/server/chunks");
+		const serverBundles = [
+			path.join(apiRoot, "antigravity/route.js"),
+			...fs.readdirSync(chunksDir).filter((name) => name.endsWith(".js")).map((name) => path.join(chunksDir, name)),
+		];
+		let hasAntigravityAcp = false;
+		let hasAntigravityRouteHeader = false;
+		for (const file of serverBundles) {
+			const content = fs.readFileSync(file, "utf8");
+			if (content.includes("antigravity-acp")) hasAntigravityAcp = true;
+			if (content.includes("x-learnharness-antigravity")) hasAntigravityRouteHeader = true;
+			if (hasAntigravityAcp && hasAntigravityRouteHeader) break;
 		}
-		console.log(`[smoke-provider-runtime] native Pi Google initialization passed; ${loaded.size} modules confined to ${root}; zero network attempts`);
+		assert.ok(hasAntigravityAcp, "Antigravity ACP runtime chunk missing from standalone server bundle");
+		assert.ok(hasAntigravityRouteHeader, "Antigravity route CSRF guard missing from standalone server bundle");
+		assertOffline();
+
+		console.log(`[smoke-provider-runtime] DeepSeek + Antigravity standalone initialization passed; ${loaded.size} modules confined to ${root}; zero network or spawn attempts`);
 	} finally { hooks.deregister(); }
 }
 

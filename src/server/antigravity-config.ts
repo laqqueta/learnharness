@@ -2,13 +2,7 @@ import { getAntigravityBinary } from "../agent/antigravity/binary.ts";
 import { AntigravityCatalogRetirementError, antigravityModels, probeAntigravityModels, setAntigravityModels, setAntigravityRuntimeAdmission } from "../agent/antigravity/catalog.ts";
 import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "../core/contracts/antigravity.ts";
-import { settingsStore } from "../store/settings.ts";
 import { initAuthEnv } from "./keys.ts";
-
-/** Fresh admission state, not a process-wide cache. */
-export function antigravityEnabled(): boolean {
-	return settingsStore.readSettings()?.antigravity?.enabled === true;
-}
 
 interface CatalogCache {
 	binary: string | null;
@@ -18,18 +12,38 @@ interface CatalogCache {
 	controller?: AbortController;
 }
 const STATE_KEY = Symbol.for("lh.antigravity.catalog-state");
-const stateGlobal = globalThis as typeof globalThis & { [STATE_KEY]?: CatalogCache };
+const LOOKUP_KEY = Symbol.for("lh.antigravity.binary-lookup");
+const stateGlobal = globalThis as typeof globalThis & {
+	[STATE_KEY]?: CatalogCache;
+	[LOOKUP_KEY]?: () => string | null;
+};
+
+/** Offline test seam: under NODE_ENV=test, implicit PATH discovery is disabled
+ * unless a test explicitly supplies a binary lookup. Production always uses
+ * getAntigravityBinary(). */
+export function setAntigravityBinaryLookup(lookup?: () => string | null): void {
+	if (lookup) stateGlobal[LOOKUP_KEY] = lookup;
+	else delete stateGlobal[LOOKUP_KEY];
+}
+
+function resolveAntigravityBinaryForServer(): string | null {
+	if (stateGlobal[LOOKUP_KEY]) return stateGlobal[LOOKUP_KEY]();
+	if (process.env.NODE_ENV === "test") return null;
+	return getAntigravityBinary();
+}
+
 function clearCache(): void {
 	stateGlobal[STATE_KEY]?.controller?.abort();
 	delete stateGlobal[STATE_KEY];
 	setAntigravityModels([]);
 }
 
-/** Explicit opt-in, supported installation and discovered metadata, not
- * proof of quota, inference success or native tool confinement. */
+/** Always-on primary runtime admission: requires a supported installation and
+ * discovered metadata, not proof of quota, inference success or native tool confinement. */
 export function antigravityAvailable(): boolean {
 	const cache = stateGlobal[STATE_KEY];
-	return antigravityEnabled() && !!cache?.binary && cache.binary === getAntigravityBinary()
+	const binary = resolveAntigravityBinaryForServer();
+	return !!cache?.binary && cache.binary === binary
 		&& cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION && antigravityModels().length > 0;
 }
 setAntigravityRuntimeAdmission(antigravityAvailable);
@@ -37,14 +51,12 @@ setAntigravityRuntimeAdmission(antigravityAvailable);
 /** Cold start only. Clients may request the dedicated status route without
  * delaying or repeatedly probing through the shared catalog GET. */
 export function antigravityDiscoveryNeeded(): boolean {
-	if (!antigravityEnabled()) return false;
-	const binary = getAntigravityBinary();
+	const binary = resolveAntigravityBinaryForServer();
 	const cache = stateGlobal[STATE_KEY];
 	return !!binary && (cache?.binary !== binary || !cache.status || cache.status.minimumVersion !== ANTIGRAVITY_MINIMUM_VERSION);
 }
 
 export function antigravityCatalogError(): string | undefined {
-	if (!antigravityEnabled()) return undefined;
 	const status = stateGlobal[STATE_KEY]?.status;
 	return status?.catalogError;
 }
@@ -53,16 +65,11 @@ const SUCCESS_TTL_MS = 5 * 60_000;
 const FAILURE_TTL_MS = 15_000;
 const DISCOVERY_ERROR = "Could not discover Antigravity models. Check that the installed CLI is signed in, then try again.";
 
-/** Only an enabled provider can initiate discovery. Keep credentials and
- * metadata in their owning CLI; this process caches only the advertised
- * model list and a sanitized installation/discovery status. */
+/** Keep credentials and metadata in their owning CLI; this process caches only
+ * the advertised model list and a sanitized installation/discovery status. */
 export async function refreshAntigravityCatalog({ force = false }: { force?: boolean } = {}): Promise<AntigravityStatus> {
 	const base = { minimumVersion: ANTIGRAVITY_MINIMUM_VERSION, version: null };
-	if (!antigravityEnabled()) {
-		clearCache();
-		return { ...base, state: "version-unchecked" };
-	}
-	const binary = getAntigravityBinary();
+	const binary = resolveAntigravityBinaryForServer();
 	if (!binary) {
 		clearCache();
 		return { ...base, state: "not-found" };
@@ -91,9 +98,9 @@ export async function refreshAntigravityCatalog({ force = false }: { force?: boo
 				status = { ...status, catalogError: error instanceof AntigravityCatalogRetirementError ? error.message : DISCOVERY_ERROR };
 			}
 		}
-		// A disabled or changed installation must not publish a late result.
+		// A changed installation must not publish a late result.
 		if (stateGlobal[STATE_KEY] === target) {
-			if (!antigravityEnabled() || binary !== getAntigravityBinary()) clearCache();
+			if (binary !== resolveAntigravityBinaryForServer()) clearCache();
 			else {
 				setAntigravityModels(models);
 				target.status = status;

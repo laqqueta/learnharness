@@ -5,7 +5,7 @@ import { APP_IDENTITY, piEngineFor, type PiEngine } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { createAppAgent } from "../app-agent.ts";
 import type { RunAcpBinary } from "../antigravity/acp-agent.ts";
-import { usageWasAdmitted } from "../subscription-request-cycle.ts";
+import { usageWasAdmitted } from "../usage-admission.ts";
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import { providerEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture } from "../background-capture.ts";

@@ -25,7 +25,6 @@ import { SettingsDialogBody, SettingsDialogProvider } from "../components/settin
 import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
 import { DictationLanguageSetting } from "../components/dictation-language.tsx";
 import { SettingsMenuTrigger } from "../components/settings/controls.tsx";
-import { SubscriptionConnections } from "../components/settings/subscription-connections.tsx";
 
 function renderToStaticMarkup(node: React.ReactNode) {
 	return renderStatic(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
@@ -136,17 +135,6 @@ describe("Providers settings-label typography", () => {
 		const html = renderToStaticMarkup(<DictationLanguageSetting />);
 		assert.ok(html.includes('<span class="block font-prose text-(length:--lh-prose-size)">Dictation language</span>'));
 		assert.ok(tagOf(html, "dictation-language").includes("font-ui text-xs"));
-	});
-
-	it("only Providers subscription labels use sans; setup labels retain their compact mono styling", () => {
-		const settings = renderToStaticMarkup(<SubscriptionConnections />);
-		const setup = renderToStaticMarkup(<SubscriptionConnections setup />);
-		for (const label of ["ChatGPT", "GitHub Copilot", "Grok"]) {
-			assert.ok(settings.includes(`<span class="font-prose text-(length:--lh-prose-size) text-foreground">${label}</span>`), `${label}: settings sans label`);
-			assert.ok(setup.includes(`<span class="font-ui text-xs text-foreground">${label}</span>`), `${label}: unchanged setup label`);
-		}
-		assert.equal((settings.match(/>Connect<\/button>/g) ?? []).length, 3);
-		assert.equal((setup.match(/>Connect<\/button>/g) ?? []).length, 3);
 	});
 });
 

@@ -14,7 +14,7 @@ import type { QuestionTypeResolver } from "../src/server/plugin-questions.ts";
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-dismiss-route-"));
 process.env.LH_DATA_DIR = path.join(root, "data");
 process.env.LH_AUTH_FILE = path.join(root, "auth.json");
-process.env.OPENROUTER_API_KEY = "isolated-key-presence-only";
+process.env.DEEPSEEK_API_KEY = "isolated-key-presence-only";
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("Unexpected network in dismissal route tests"); };
 const globals = globalThis as typeof globalThis & { __lhPlugins?: unknown };
@@ -243,7 +243,7 @@ for (const kind of ["question", "problem"] as const) test(`builtin idle ${kind} 
 test("route cancellation waits for the actual cooperative grader cleanup; handler finally applies the park before releasing ownership", { timeout: 10000 }, async t => {
 	const f = fixture(t, 2), started = deferred<void>(), aborted = deferred<void>(), cleanup = deferred<void>();
 	t.after(() => { abortTurn(f.id); cleanup.resolve(); });
-	chatStore.saveSettings(f.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	chatStore.saveSettings(f.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 	let gradingSignal!: AbortSignal, grades = 0, factories = 0, callbackSettled = false;
 	const definition = {
 		id: "code", contractVersion: 1,

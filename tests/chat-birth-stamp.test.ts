@@ -58,7 +58,7 @@ describe("POST /api/chats — the birth stamp", () => {
 			version: 1,
 			models: {
 				strong: {
-					model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
+					model: { provider: "deepseek", id: "deepseek-flash" },
 					thinkingLevel: "low",
 				},
 			},
@@ -69,7 +69,7 @@ describe("POST /api/chats — the birth stamp", () => {
 		const record = chatStore.getChat(id);
 		assert.ok(record);
 		assert.deepEqual(record.settings, {
-			model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
+			model: { provider: "deepseek", id: "deepseek-flash" },
 			thinkingLevel: "low",
 		});
 	});
@@ -88,25 +88,25 @@ describe("POST /api/chats — the birth stamp", () => {
 	it("an unset thinking level rides as-is — the session's level resolves (strong's, then the model's ladder)", async () => {
 		writeSettings({
 			version: 1,
-			models: { strong: { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } } },
+			models: { strong: { model: { provider: "deepseek", id: "deepseek-flash" } } },
 		});
 		const res = await post();
 		const { id } = (await res.json()) as { id: string };
 		const record = chatStore.getChat(id);
 		assert.ok(record);
 		assert.equal(record.settings?.thinkingLevel, undefined);
-		assert.deepEqual(record.settings, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		assert.deepEqual(record.settings, { model: { provider: "deepseek", id: "deepseek-flash" } });
 	});
 
 	it("changing the strong slot afterward NEVER touches existing sessions — the stamp is a copy, not a live view", async () => {
 		writeSettings({
 			version: 1,
-			models: { strong: { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "low" } },
+			models: { strong: { model: { provider: "deepseek", id: "deepseek-flash" }, thinkingLevel: "low" } },
 		});
 		const first = (await (await post()).json()) as { id: string };
 		writeSettings({
 			version: 1,
-			models: { strong: { model: { provider: "openai", id: "gpt-6-luna" }, thinkingLevel: "low" } },
+			models: { strong: { model: { provider: "deepseek", id: "deepseek-v4-pro" }, thinkingLevel: "low" } },
 		});
 		const second = (await (await post()).json()) as { id: string };
 		// The pre-change session keeps its stamp; the post-change session
@@ -116,8 +116,8 @@ describe("POST /api/chats — the birth stamp", () => {
 		const firstRecord = chatStore.getChat(first.id);
 		const secondRecord = chatStore.getChat(second.id);
 		assert.ok(firstRecord && secondRecord);
-		assert.equal(firstRecord.settings?.model?.id, "z-ai/glm-5.3-flash");
-		assert.equal(secondRecord.settings?.model?.id, "gpt-6-luna");
+		assert.equal(firstRecord.settings?.model?.id, "deepseek-flash");
+		assert.equal(secondRecord.settings?.model?.id, "deepseek-v4-pro");
 	});
 });
 

@@ -4,6 +4,9 @@ import * as fs from "node:fs";
 import { chatStore } from "../src/store/chats.ts";
 import { graphStore } from "../src/store/graph.ts";
 import { PATHS, SOURCES_FILE } from "../config.ts";
+import { createFauxCore, createProvider } from "@earendil-works/pi-ai";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { piModels } from "../src/agent/models.ts";
 import { callCost, jobCost, sessionCost, turnCost } from "../src/server/pricing.ts";
 import { sumSteps } from "../src/core/prices.ts";
 import type { CallUsage, ExtractionRunUsage, JobRecord, TurnUsage } from "../src/core/contracts.ts";
@@ -24,28 +27,37 @@ test("sumSteps: absent stays absent; unknown long-cache detail stays unknown", (
 });
 
 test("callCost prices normalized fresh input directly, without subtracting caches again", () => {
-	const cost = callCost(call({ inputTokens: 100_000, outputTokens: 20_000, cacheReadTokens: 10_000 }), "openrouter:z-ai/glm-5.3-flash");
+	const cost = callCost(call({ inputTokens: 100_000, outputTokens: 20_000, cacheReadTokens: 10_000 }), "deepseek:deepseek-flash");
 	assert.ok(cost !== null);
-	// pi-ai 1.10.0 glm-5.3-flash: 0.105/0.34/0.02 per 1M
-	assert.ok(Math.abs(cost - (0.0105 + 0.0002 + 0.0068)) < 1e-9);
-	assert.equal(callCost(call({ inputTokens: 10_000, outputTokens: 1_000, cacheReadTokens: 70_000 }), "openrouter:openai/gpt-6.1-sol"), 0.037);
+	// deepseek-flash: 0.3/1.2/0.006 per 1M
+	assert.ok(Math.abs(cost - (0.03 + 0.024 + 0.00006)) < 1e-9);
+	assert.equal(callCost(call({ inputTokens: 10_000, outputTokens: 1_000, cacheReadTokens: 70_000 }), "deepseek:deepseek-v4-pro"), 0.02024);
 });
 
 test("cache writes: precise short/one-hour costs and honest unknown historical splits", () => {
-	const usage = call({ inputTokens: 1_000_000, cacheWriteTokens: 500_000, cacheWrite1hTokens: 0 });
-	assert.equal(callCost(usage, "anthropic:claude-haiku-4-5"), 1.625);
-	assert.equal(callCost({ ...usage, cacheWrite1hTokens: 200_000 }, "anthropic:claude-haiku-4-5"), 1.775);
-	assert.equal(callCost({ ...usage, cacheWrite1hTokens: undefined }, "anthropic:claude-haiku-4-5"), null);
+	const base = deepseekProvider();
+	const template = base.getModels()[0]!;
+	const faux = createFauxCore({});
+	const fixtureModel = { ...template, id: "cache-write-fixture", cost: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 } };
+	piModels().setProvider(createProvider({ id: "deepseek", auth: base.auth, models: [...base.getModels(), fixtureModel], api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
+	try {
+		const usage = call({ inputTokens: 1_000_000, cacheWriteTokens: 500_000, cacheWrite1hTokens: 0 });
+		assert.equal(callCost(usage, "deepseek:cache-write-fixture"), 1.625);
+		assert.equal(callCost({ ...usage, cacheWrite1hTokens: 200_000 }, "deepseek:cache-write-fixture"), 1.775);
+		assert.equal(callCost({ ...usage, cacheWrite1hTokens: undefined }, "deepseek:cache-write-fixture"), null);
+	} finally {
+		piModels().setProvider(deepseekProvider());
+	}
 });
 
 test("unknown model, absent or invalid required usage is null, never fake zero", () => {
 	assert.equal(callCost(call(), "not/a-model"), null);
-	assert.equal(callCost(call({ outputTokens: undefined }), "openai:gpt-5"), null);
-	for (const value of [-1, NaN, Infinity]) assert.equal(callCost(call({ inputTokens: value }), "openai:gpt-5"), null);
+	assert.equal(callCost(call({ outputTokens: undefined }), "deepseek:deepseek-flash"), null);
+	for (const value of [-1, NaN, Infinity]) assert.equal(callCost(call({ inputTokens: value }), "deepseek:deepseek-flash"), null);
 });
 
 test("turn/session costs sum calls and count unpriced separately", () => {
-	const turn: TurnUsage = { id: "t1", messageId: "m1", at: "x", model: "openrouter:z-ai/glm-5.3-flash", steps: [call({ inputTokens: 10_000, outputTokens: 2_000 }), call({ inputTokens: 12_000, outputTokens: 1_000 })] };
+	const turn: TurnUsage = { id: "t1", messageId: "m1", at: "x", model: "deepseek:deepseek-flash", steps: [call({ inputTokens: 10_000, outputTokens: 2_000 }), call({ inputTokens: 12_000, outputTokens: 1_000 })] };
 	const totals = sessionCost({ turns: [turn, { ...turn, id: "t2", model: "not/a-model" }] });
 	assert.equal(totals.unpriced, 1);
 	assert.equal(totals.cost, turnCost(turn));
@@ -55,7 +67,7 @@ test("turn/session costs sum calls and count unpriced separately", () => {
 
 test("legacy flat-rate jobs remain priceable; missing usage stays absent", () => {
 	assert.equal(jobCost({}), null);
-	const job: Pick<JobRecord, "usage"> = { usage: { model: "openrouter:z-ai/glm-5.3-flash", inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, steps: 4 } };
+	const job: Pick<JobRecord, "usage"> = { usage: { model: "deepseek:deepseek-flash", inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, steps: 4 } };
 	assert.ok(jobCost(job)! > 0);
 });
 

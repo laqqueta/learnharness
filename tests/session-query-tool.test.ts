@@ -10,7 +10,7 @@ import { assistedPractice, cuedCheck, legacyRecall, newSession } from "./helpers
 
 const data = await mkdtemp(path.join(tmpdir(), "lh-session-query-tool-"));
 process.env.LH_DATA_DIR = data;
-process.env.OPENROUTER_API_KEY = "fixture-presence-only";
+process.env.DEEPSEEK_API_KEY = "fixture-presence-only";
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
@@ -28,7 +28,7 @@ for (const record of fixtures) await writeFile(path.join(chats, `${record.id}.js
 await writeFile(path.join(chats, "bad.json"), "not a session");
 
 const proberContext = { chatId: newSession.id, chatStore, jobStore, deliver: () => {}, spawn: () => {} };
-const model = { provider: "openrouter", id: "z-ai/glm-5.3-flash" };
+const model = { provider: "deepseek", id: "deepseek-flash" };
 
 const chronology = `SELECT a.session_id, a.at_ms, q.message_index AS posed_at, a.message_index AS answered_at,
 	a.correct, a.confidence, a.thinking,

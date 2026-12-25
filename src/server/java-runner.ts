@@ -171,7 +171,7 @@ function buildMinimalBwrapBinds(extraRoDirs: readonly (string | null | undefined
 	const addRoBind = (target: string) => {
 		const resolved = safeRealpath(target);
 		if (!resolved || seen.has(resolved)) return;
-		if (!fs.existsSync(resolved)) return;
+		if (!fs.existsSync(/*turbopackIgnore: true*/ resolved)) return;
 		// Bind both the symlink path (if distinct) and realpath for system dirs;
 		// for user-installed JDKs under /home or /opt, bind ONLY the exact JDK directory
 		// (NEVER $HOME, repo root, .env, or data/).
@@ -202,7 +202,7 @@ function buildMinimalBwrapBinds(extraRoDirs: readonly (string | null | undefined
 	for (const extra of extraRoDirs) {
 		if (!extra) continue;
 		const resolved = safeRealpath(extra);
-		if (!resolved || seen.has(resolved) || !fs.existsSync(resolved)) continue;
+		if (!resolved || seen.has(resolved) || !fs.existsSync(/*turbopackIgnore: true*/ resolved)) continue;
 		// Never bind-mount /, $HOME, process.cwd(), or any ancestor of process.cwd().
 		const cwdReal = safeRealpath(process.cwd());
 		const isAncestorOfCwd =

@@ -27,8 +27,8 @@ const VALID_INPUT_MODES = new Set(["text", "stt", "mixed"]);
 
 function resolveDefaultDir(): string {
 	return process.env.LH_DATA_DIR
-		? path.join(path.resolve(process.env.LH_DATA_DIR), "missions")
-		: path.join(PATHS.data, "missions");
+		? path.join(/* turbopackIgnore: true */ path.resolve(process.env.LH_DATA_DIR), "missions")
+		: path.join(/* turbopackIgnore: true */ PATHS.data, "missions");
 }
 
 export function isValidMissionChatId(chatId: string): boolean {
@@ -101,14 +101,14 @@ export function createMissionStore(
 
 	function filePath(chatId: string): string {
 		assertValidChatId(chatId);
-		return path.join(getDir(), `${chatId}.json`);
+		return path.join(/* turbopackIgnore: true */ getDir(), `${chatId}.json`);
 	}
 
 	function write(state: MissionState): void {
 		assertValidChatId(state.chatId);
 		const dir = getDir();
 		fs.mkdirSync(dir, { recursive: true });
-		writeFileAtomicSync(path.join(dir, `${state.chatId}.json`), JSON.stringify(state, null, "\t"));
+		writeFileAtomicSync(path.join(/* turbopackIgnore: true */ dir, `${state.chatId}.json`), JSON.stringify(state, null, "\t"));
 	}
 
 	function read(chatId: string): MissionState | null {

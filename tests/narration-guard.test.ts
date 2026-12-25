@@ -7,7 +7,6 @@ import {
 	NARRATION_GUARD_MAX_BLOCKS, SEND_TO_USER_DELIVERY_RULE,
 } from "../src/agent/narration-guard.ts";
 import { sendToUserApplies } from "../src/agent/tools/send-to-user.ts";
-import { markRejectedSendToUser } from "../src/agent/claude-code/rejected-output.ts";
 
 // A synthetic signature with the proposed marker in the opaque header.
 // This fixture exercises the heuristic, not a documented provider format.
@@ -18,11 +17,6 @@ const output = (message: unknown = "A complete synthetic explanation.") => ({
 	type: "toolCall", id: "s", name: "send_to_user", arguments: { message },
 });
 const msg = (...content: unknown[]) => ({ role: "assistant", content }) as never;
-const rejectedBare = (...content: unknown[]) => {
-	const message = msg(...content);
-	markRejectedSendToUser(message, "bare-name");
-	return message;
-};
 const ask = (g: ReturnType<typeof makeNarrationGuard>, m: never, name = "quiz") =>
 	g.beforeToolCall!({ assistantMessage: m, toolCall: { ...quiz, name } } as never);
 const delivered = (g: ReturnType<typeof makeNarrationGuard>, m: never, call = output(), isError = false, resultError = isError) =>
@@ -35,8 +29,8 @@ describe("narrationGuardApplies", () => {
 		["openrouter", "anthropic/claude-opus-5.5", true],
 		["amazon-bedrock", "us.anthropic.claude-opus-5-5-v1:0", true],
 		["fixture", "CLAUDE-fixture", true],
-		["claude-code", "opus", true],
-		["openai", "gpt-4o-mini", false],
+		["antigravity", "claude-opus-4-6", true],
+		["deepseek", "deepseek-flash", false],
 		["anthropic", "opaque-alias", false],
 	] as const) {
 		it(`${provider}/${id}: shares the tool's gate, with teacher-only enforcement`, () => {
@@ -129,46 +123,5 @@ describe("makeNarrationGuard", () => {
 		}
 		assert.equal(await ask(g, msg(thinking("narration"), quiz)), undefined);
 		assert.equal((await ask(makeNarrationGuard(), msg(thinking("narration"), quiz)))?.block, true);
-	});
-
-	for (const name of QUESTION_TOOLS) {
-		it(`blocks ${name} when the CLI rejected a bare send_to_user in the same response (#791)`, async () => {
-			const r = await ask(makeNarrationGuard(), rejectedBare(quiz), name);
-			assert.equal(r?.block, true);
-			assert.equal(r?.reason, BARE_SEND_TO_USER_BLOCK_REASON);
-		});
-	}
-	it("prefers the bare-name reason when the response also has undelivered narration", async () => {
-		const r = await ask(makeNarrationGuard(), rejectedBare(thinking("narration"), quiz));
-		assert.equal(r?.reason, BARE_SEND_TO_USER_BLOCK_REASON);
-	});
-	for (const [rejection, reason] of [
-		["bare-name", BARE_SEND_TO_USER_BLOCK_REASON], ["invalid-json", INVALID_JSON_SEND_TO_USER_BLOCK_REASON],
-	] as const) it(`allows the question after same-response delivery despite ${rejection} rejection`, async () => {
-		const g = makeNarrationGuard();
-		const m = msg(output(), quiz);
-		markRejectedSendToUser(m, rejection);
-		await delivered(g, m, output(), true);
-		assert.equal((await ask(g, m))?.reason, reason);
-		await delivered(g, m);
-		assert.equal(await ask(g, m), undefined);
-	});
-	it("ignores non-question tools and clean responses, including copies of marked responses", async () => {
-		const g = makeNarrationGuard();
-		const marked = rejectedBare(quiz);
-		assert.equal(await ask(g, marked, "read"), undefined);
-		assert.equal(await ask(g, structuredClone(marked)), undefined);
-		assert.equal(await ask(g, msg(quiz)), undefined);
-		assert.equal((await ask(g, marked))?.block, true);
-	});
-	it("shares one block budget across bare-name, invalid-JSON and narration checks", async () => {
-		const g = makeNarrationGuard();
-		const malformed = msg(quiz);
-		markRejectedSendToUser(malformed, "invalid-json");
-		assert.equal(await ask(g, malformed, "read"), undefined);
-		assert.equal(await ask(g, structuredClone(malformed)), undefined);
-		assert.equal((await ask(g, rejectedBare(quiz)))?.reason, BARE_SEND_TO_USER_BLOCK_REASON);
-		assert.equal((await ask(g, malformed))?.reason, INVALID_JSON_SEND_TO_USER_BLOCK_REASON);
-		assert.equal(await ask(g, msg(thinking("narration"), quiz)), undefined);
 	});
 });

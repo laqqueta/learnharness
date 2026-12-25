@@ -85,8 +85,8 @@ test("a no-match search offers an explicit keyboard-accessible refresh that surf
 	assert.match(document.body.textContent!, /No models match\./);
 	const button = q<HTMLButtonElement>('[data-testid="model-catalog-refresh"]')!;
 	assert.equal(button.textContent!.trim(), "Refresh");
-	assert.equal(button.getAttribute("aria-label"), "Refresh model catalog");
-	assert.equal(button.getAttribute("title"), "Refresh model catalog");
+	assert.equal(button.getAttribute("aria-label"), "Refresh Antigravity models");
+	assert.equal(button.getAttribute("title"), "Refresh Antigravity models");
 	assert.equal(button.querySelector("svg")?.getAttribute("aria-hidden"), "true");
 
 	const input = q<HTMLInputElement>('[data-testid="model-search"]')!;
@@ -130,14 +130,14 @@ test("a failed refresh says so and keeps the current catalog", async () => {
 	await fixture(() => Response.json({}, { status: 502 }));
 	await search("glm-9");
 	await act(async () => { q<HTMLButtonElement>('[data-testid="model-catalog-refresh"]')!.click(); });
-	assert.match(q('[role="status"]')!.textContent!, /Could not refresh\. Your current catalog is still available\./);
+	assert.match(q('[role="status"]')!.textContent!, /Could not refresh Antigravity models\. Your current catalog is still available\./);
 	await search("glm");
 	assert.deepEqual(optionIds(), ["model-option-glm-5_3"]);
 });
 
 for (const [outcome, message] of [
-	["unchanged", "No catalog changes found."],
-	["no-providers", "No configured providers support catalog refresh."],
+	["unchanged", "No Antigravity model changes found."],
+	["no-providers", "Antigravity is not available to refresh."],
 ] as const) test(`a ${outcome} refresh reports the result and allows another manual check`, async () => {
 	const f = await fixture(() => Response.json({ outcome, catalog: catalog(["glm-5.3"]) }));
 	await search("glm-9");

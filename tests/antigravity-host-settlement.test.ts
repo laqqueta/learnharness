@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { Type } from "typebox";
 import { buildSubagentSteer } from "../src/core/contracts.ts";
 import { subscribe } from "../src/core/events.ts";
@@ -72,8 +73,9 @@ writeFileSync(join(path, "agy"), `#!/bin/sh\nexec ${JSON.stringify(process.execP
 process.env.PATH = `${path}:${oldPath}`;
 process.env.LH_DATA_DIR = scratch;
 process.env.LH_AUTH_FILE = join(scratch, "auth.json");
+process.env.DEEPSEEK_API_KEY = "offline-test-presence-only";
 writeFileSync(process.env.LH_AUTH_FILE, "{}");
-after(() => { process.env.PATH = oldPath; rmSync(scratch, { recursive: true, force: true }); });
+after(() => { setAntigravityBinaryLookup(undefined); piModels().setProvider(deepseekProvider()); process.env.PATH = oldPath; rmSync(scratch, { recursive: true, force: true }); });
 
 const { settingsStore } = await import("../src/store/settings.ts");
 const { chatStore } = await import("../src/store/chats.ts");
@@ -88,7 +90,8 @@ const { createPluginLearningData } = await import("../src/server/plugin-learning
 const { graphStore } = await import("../src/store/graph.ts");
 const { closeLiveAcpSession } = await import("../src/agent/antigravity/acp-agent.ts");
 const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
-const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
+const { refreshAntigravityCatalog, setAntigravityBinaryLookup } = await import("../src/server/antigravity-config.ts");
+setAntigravityBinaryLookup(() => join(path, "agy"));
 const { POST: postChat } = await import("../app/api/chat/route.ts");
 const { POST: postSteer } = await import("../app/api/chats/[id]/steer/route.ts");
 const { GET: getChat } = await import("../app/api/chats/[id]/route.ts");
@@ -96,7 +99,6 @@ const { GET: listChats } = await import("../app/api/chats/route.ts");
 const { projectNativePoseMessages } = await import("../src/server/antigravity-pose.ts");
 const { newCompactionMarker } = await import("../src/core/compaction.ts");
 const { piModels } = await import("../src/agent/models.ts");
-settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
 
 function newSession(kind?: "practice") {
  const chat = chatStore.createChat("Native host fixture", kind);
@@ -176,9 +178,9 @@ async function coldNativeRead(id: string) {
  // previous ACP child is already disposed, and the chat store reads disk.
  await closeLiveAcpSession(id);
  clearTurnFailure(id);
- settingsStore.writeSettings({ version: 1, antigravity: { enabled: false } });
+ setAntigravityBinaryLookup(() => null);
  await refreshAntigravityCatalog();
- settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
+ setAntigravityBinaryLookup(() => join(path, "agy"));
 }
 
 function questionAnswer(toolCallId: string, text = continueText): Parameters<typeof handleChatInput>[1] {
@@ -187,18 +189,22 @@ function questionAnswer(toolCallId: string, text = continueText): Parameters<typ
 
 async function runOtherModel(id: string, previousRef?: AntigravityResumeReference) {
  const faux = createFauxCore({});
- const provider = "continuation-fixture";
- const model = { ...faux.getModel(), provider, id: "offline" };
+ const provider = "deepseek";
+ const model = { ...faux.getModel(), api: "openai-completions" as const, provider, id: "offline" };
  faux.setResponses([fauxAssistantMessage("Other provider’s real saved output")]);
- piModels().setProvider(createProvider({ id: provider, models: [model], auth: { apiKey: { name: "offline", resolve: async () => ({ auth: {} }) } }, api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
- chatStore.saveSettings(id, { model: { provider, id: model.id }, thinkingLevel: "off" });
- assert.deepEqual(chatStore.getChat(id)!.antigravityResume, previousRef, "switching providers preserves the original reference");
- await pose(id, "Other provider’s learner input");
- const saved = chatStore.getChat(id)!;
- assert.deepEqual(saved.antigravityResume, previousRef, "another provider's append-only turn preserves the original reference");
- const last = saved.messages.at(-1);
- assert(last?.role === "assistant" && last.stopReason === "stop");
- assert(last.content.some(block => block.type === "text" && block.text === "Other provider’s real saved output"));
+ piModels().setProvider(createProvider({ id: provider, models: [...deepseekProvider().getModels(), model], auth: { apiKey: { name: "offline", resolve: async () => ({ auth: {} }) } }, api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
+ try {
+  chatStore.saveSettings(id, { model: { provider, id: model.id }, thinkingLevel: "off" });
+  assert.deepEqual(chatStore.getChat(id)!.antigravityResume, previousRef, "switching providers preserves the original reference");
+  await pose(id, "Other provider’s learner input");
+  const saved = chatStore.getChat(id)!;
+  assert.deepEqual(saved.antigravityResume, previousRef, "another provider's append-only turn preserves the original reference");
+  const last = saved.messages.at(-1);
+  assert(last?.role === "assistant" && last.stopReason === "stop");
+  assert(last.content.some(block => block.type === "text" && block.text === "Other provider’s real saved output"));
+ } finally {
+  piModels().setProvider(deepseekProvider());
+ }
 }
 
 for (const initialNative of [false, true]) test(initialNative ? "a native chat continues after switching away, taking a turn, and switching back" : "Antigravity continues a chat started by a different provider", { timeout: 20_000 }, async () => {
@@ -265,7 +271,7 @@ test("fresh main continuation defers unbudgeted optional side exchanges without 
 test("a main turn settles against its admitted AGY engine even if the picker changes before publication", { timeout: 20_000 }, async () => {
  const chat = newSession();
  const save = chatStore.saveMessages;
- const switchTo = { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "off" } as const;
+ const switchTo = { model: { provider: "deepseek", id: "deepseek-flash" }, thinkingLevel: "off" } as const;
  chatStore.saveMessages = (id, messages) => {
    save(id, messages);
    if (id === chat.id && messages.some(message => message.role === "assistant")) chatStore.saveSettings(id, switchTo);
@@ -737,9 +743,9 @@ test("warm, cold, and missing reference reads preserve the same canonical pendin
    assert.equal(danglingQuestionOf((await get()).messages)?.toolCallId,pending.toolCallId);
    // Drop ordinary process metadata without changing the chat's durable
    // reference; answer admission must hydrate the real catalog before proof.
-   settingsStore.writeSettings({ version: 1, antigravity: { enabled: false } });
+   setAntigravityBinaryLookup(() => null);
    await refreshAntigravityCatalog();
-   settingsStore.writeSettings({ version: 1, antigravity: { enabled: true } });
+   setAntigravityBinaryLookup(() => join(path, "agy"));
    const beforeAnswer = readFileSync(log,"utf8");
    const accepted = await handleChatInput(chat.id,{type:"answer",toolCallId:pending.toolCallId,answer:{kind:"ask",questionText:"What next?",dontKnow:false,answers:[],text:"Go on",answeredAt:new Date().toISOString()}});
    assert.equal(accepted.status,200,await accepted.text());

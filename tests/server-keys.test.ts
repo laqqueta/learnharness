@@ -23,7 +23,6 @@ import { externalCliEnv } from "../src/core/auth-env.ts";
 // (a developer shell may export REAL keys; tests use throwaway values only,
 // never real secrets). The strip affects only this disposable child process.
 for (const varName of [
-	"OPENROUTER_API_KEY",
 	"DEEPGRAM_API_KEY",
 	"TAVILY_API_KEY",
 	"BRAVE_API_KEY",
@@ -32,11 +31,7 @@ for (const varName of [
 	"OLLAMA_API_KEY",
 	"DEEPSEEK_SEARCH_API_KEY",
 	"DEEPSEEK_API_KEY",
-	"GOOGLE_SEARCH_API_KEY",
-	"GOOGLE_CSE_ID",
-	"OPENAI_API_KEY",
 	"FUTURE_PLANS_TOKEN",
-	...Object.keys(process.env).filter((name) => name.startsWith("QWEN_TOKEN_PLAN_")),
 ]) {
 	delete process.env[varName];
 }
@@ -49,47 +44,42 @@ process.env.LH_AUTH_FILE = AUTH;
 // The route test below imports the server barrel; keep its data dir here too.
 process.env.LH_DATA_DIR = TMP;
 
-// The file BEFORE first boot: a shadowed OpenRouter (env will differ) + an
+// The file BEFORE first boot: a shadowed Exa key (env will differ) + an
 // unknown var that must survive every write and surface as a generic row.
 fs.writeFileSync(
 	AUTH,
 	JSON.stringify({
-		OPENROUTER_API_KEY: "sk-or-v1-filefilefile",
+		EXA_API_KEY: "exa-test-filefilefile1234",
 		FUTURE_PLANS_TOKEN: "opaque-plans-token",
-		QWEN_TOKEN_PLAN_API_KEY: "scratch-region-global",
-		QWEN_TOKEN_PLAN_CN_API_KEY: "scratch-region-china",
 	}),
 );
 // Real env (set BEFORE the module's first import → boot snapshots it):
-process.env.OPENROUTER_API_KEY = "sk-or-v1-envvalue99";
+process.env.EXA_API_KEY = "exa-test-envvalue991234";
 
 // Import AFTER env setup — module init runs the boot fill-gap + snapshot.
-const { deleteKey, initAuthEnv, keyStatuses, keyValue, resolveKeyStatuses, saveKey, isWritableAuthKey, providerKeyPresent } = await import(
+const { deleteKey, initAuthEnv, keyStatuses, keyValue, resolveKeyStatuses, saveKey, isWritableAuthKey } = await import(
 	"../src/server/keys.ts"
 );
 const { authStore } = await import("../src/store/auth.ts");
-const { catalogProviders } = await import("../src/server/model-catalog.ts");
-const { piEngineForSpec, piModels } = await import("../src/agent/models.ts");
-const { normalizeContext } = await import("@earendil-works/pi-ai");
 
-const ENV_OWNED = "sk-or-v1-envvalue99";
+const ENV_OWNED = "exa-test-envvalue991234";
 
 after(() => {
-	delete process.env.OPENROUTER_API_KEY;
+	delete process.env.EXA_API_KEY;
 	delete process.env.DEEPGRAM_API_KEY;
-	delete process.env.OPENAI_API_KEY;
+	delete process.env.DEEPSEEK_API_KEY;
 	delete process.env.TAVILY_API_KEY;
 	fs.rmSync(TMP, { recursive: true, force: true });
 });
 
 describe("boot fill-gap + precedence", () => {
 	it("env-owned var: env wins, shadow reported, file copy kept", () => {
-		const row = keyStatuses().find((s) => s.id === "OPENROUTER_API_KEY")!;
+		const row = keyStatuses().find((s) => s.id === "EXA_API_KEY")!;
 		assert.equal(row.source, "env");
 		assert.ok(row.shadowedByEnv, "file value differs from the env value");
 		assert.equal(row.masked, `…${ENV_OWNED.slice(-4)} (${ENV_OWNED.length} chars)`);
-		assert.equal(authStore.authVars().OPENROUTER_API_KEY, "sk-or-v1-filefilefile", "file copy untouched");
-		assert.equal(externalCliEnv().OPENROUTER_API_KEY, ENV_OWNED, "external CLIs retain launch-env ownership");
+		assert.equal(authStore.authVars().EXA_API_KEY, "exa-test-filefilefile1234", "file copy untouched");
+		assert.equal(externalCliEnv().EXA_API_KEY, ENV_OWNED, "external CLIs retain launch-env ownership");
 	});
 
 	it("external CLIs exclude DeepSeek Search credentials injected from storage", () => {
@@ -118,46 +108,6 @@ describe("boot fill-gap + precedence", () => {
 		assert.ok(row.present);
 	});
 
-	it("legacy Qwen regional keys still work and a plan key takes precedence on its own route", async () => {
-		const regions = [
-			{ regional: "QWEN_TOKEN_PLAN_API_KEY", specific: "QWEN_TOKEN_PLAN_TEAM_API_KEY", team: "qwen-token-plan", individual: "qwen-token-plan-individual", original: "scratch-region-global" },
-			{ regional: "QWEN_TOKEN_PLAN_CN_API_KEY", specific: "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", team: "qwen-token-plan-cn", individual: "qwen-token-plan-individual-cn", original: "scratch-region-china" },
-		];
-		async function checkWire(provider: string, expected: string) {
-			const model = piModels().getModels(provider)[0]!;
-			const engine = piEngineForSpec({ provider, id: model.id });
-			const requests: Request[] = [];
-			await engine.streamFn(engine.model, normalizeContext({ messages: [{ role: "user", content: "offline", timestamp: 1 }] }), {
-				fetch: async (input, init) => {
-					requests.push(new Request(input, init));
-					return new Response("{}", { status: 400, headers: { "content-type": "application/json" } });
-				},
-			}).result();
-			assert.equal(requests.length, 1);
-			assert.equal(requests[0]!.url, `${model.baseUrl}/chat/completions`);
-			assert.equal(requests[0]!.headers.get("authorization"), `Bearer ${expected}`);
-		}
-		for (const { regional, specific, team, individual, original } of regions) {
-			assert.equal(process.env[regional], original, "legacy file values reflect at boot without migrating");
-			assert.equal(process.env[specific], undefined);
-			assert.equal(keyStatuses().find((row) => row.id === regional)?.source, "file");
-			for (const id of [team, individual]) {
-				assert.equal(providerKeyPresent(id), true);
-				assert.equal(catalogProviders().find((row) => row.id === id)?.keyPresent, true);
-				await checkWire(id, original);
-			}
-			try {
-				assert.ok(saveKey(regional, "scratch-region-edited").ok);
-				assert.ok(saveKey(specific, "scratch-team-specific").ok);
-				await checkWire(team, "scratch-team-specific");
-				await checkWire(individual, "scratch-region-edited");
-			} finally {
-				deleteKey(specific);
-				saveKey(regional, original);
-			}
-		}
-	});
-
 	it("absent curated keys: not present, source none", () => {
 		const row = keyStatuses().find((s) => s.id === "DEEPGRAM_API_KEY")!;
 		assert.ok(!row.present);
@@ -167,7 +117,7 @@ describe("boot fill-gap + precedence", () => {
 	});
 
 	it("keyValue resolves env-first", () => {
-		assert.equal(keyValue("OPENROUTER_API_KEY"), ENV_OWNED);
+		assert.equal(keyValue("EXA_API_KEY"), ENV_OWNED);
 		assert.equal(keyValue("FUTURE_PLANS_TOKEN"), "opaque-plans-token");
 		assert.equal(keyValue("DEEPGRAM_API_KEY"), undefined);
 	});
@@ -186,11 +136,11 @@ describe("saveKey / deleteKey (immediate effect, no restart)", () => {
 	});
 
 	it("save to an env-owned var: file updated, env NOT overwritten, shadow reported", () => {
-		const r = saveKey("OPENROUTER_API_KEY", "sk-or-v1-newvalue12345");
+		const r = saveKey("EXA_API_KEY", "exa-test-newvalue12345");
 		assert.ok(r.ok);
-		assert.equal(process.env.OPENROUTER_API_KEY, ENV_OWNED, "real env untouched");
-		assert.equal(externalCliEnv().OPENROUTER_API_KEY, ENV_OWNED, "saving a shadowed key cannot remove real env ownership");
-		assert.equal(authStore.authVars().OPENROUTER_API_KEY, "sk-or-v1-newvalue12345", "file updated for later");
+		assert.equal(process.env.EXA_API_KEY, ENV_OWNED, "real env untouched");
+		assert.equal(externalCliEnv().EXA_API_KEY, ENV_OWNED, "saving a shadowed key cannot remove real env ownership");
+		assert.equal(authStore.authVars().EXA_API_KEY, "exa-test-newvalue12345", "file updated for later");
 		assert.ok(r.status.shadowedByEnv);
 	});
 
@@ -217,11 +167,11 @@ describe("saveKey / deleteKey (immediate effect, no restart)", () => {
 	});
 
 	it("delete of an env-owned var: file copy gone, env remains (env wins)", () => {
-		const row = deleteKey("OPENROUTER_API_KEY");
+		const row = deleteKey("EXA_API_KEY");
 		assert.equal(row.source, "env");
 		assert.ok(row.present, "still live from the real env");
 		assert.ok(!row.shadowedByEnv, "nothing left in the file to shadow");
-		assert.equal(process.env.OPENROUTER_API_KEY, ENV_OWNED);
+		assert.equal(process.env.EXA_API_KEY, ENV_OWNED);
 	});
 
 	it("re-running initAuthEnv is idempotent — deleted vars never resurrect", () => {
@@ -230,45 +180,43 @@ describe("saveKey / deleteKey (immediate effect, no restart)", () => {
 	});
 
 	describe("model-provider keys (provider-keys interlude)", () => {
-		it("absent provider keys do NOT spam status rows — the dropdown is discovery", () => {
+		it("absent provider keys do NOT spam status rows", () => {
 			const rows = keyStatuses().map((s) => s.id);
-			assert.ok(!rows.includes("OPENAI_API_KEY"), "never saved → no row");
-			assert.ok(!rows.includes("ZAI_API_KEY"));
+			assert.ok(!rows.includes("DEEPSEEK_API_KEY"), "never saved → no row");
+			assert.ok(!rows.includes("OPENAI_API_KEY"));
 		});
 
 		it("save via provider env var: generic guard, reflected immediately", () => {
-			const value = "sk-throwaway-openai-0123456789"; // never a real secret
-			const r = saveKey("OPENAI_API_KEY", value);
+			const value = "sk-throwaway-deepseek-0123456789"; // never a real secret
+			const r = saveKey("DEEPSEEK_API_KEY", value);
 			assert.ok(r.ok);
-			assert.equal(process.env.OPENAI_API_KEY, value, "env updated immediately");
-			assert.equal(authStore.authVars().OPENAI_API_KEY, value, "file updated");
-			const row = keyStatuses().find((s) => s.id === "OPENAI_API_KEY")!;
+			assert.equal(process.env.DEEPSEEK_API_KEY, value, "env updated immediately");
+			assert.equal(authStore.authVars().DEEPSEEK_API_KEY, value, "file updated");
+			const row = keyStatuses().find((s) => s.id === "DEEPSEEK_API_KEY")!;
 			assert.ok(row.present);
 			assert.equal(row.source, "file", "fill-gap reflection — origin is the store");
 		});
 
 		it("provider truncations/whitespace are 400s (paste hygiene only)", () => {
-			assert.ok(!saveKey("OPENAI_API_KEY", "short").ok);
-			assert.ok(!saveKey("OPENAI_API_KEY", "has whitespace now").ok);
+			assert.ok(!saveKey("DEEPSEEK_API_KEY", "short").ok);
+			assert.ok(!saveKey("DEEPSEEK_API_KEY", "has whitespace now").ok);
 			// no family check anymore — any ≥12-char token passes
-			assert.ok(saveKey("OPENROUTER_API_KEY", "not-sk-or-but-12chars").ok);
+			assert.ok(saveKey("DEEPSEEK_API_KEY", "not-sk-ds-but-12chars").ok);
 		});
 
-		it("isWritableAuthKey: curated ∪ provider env vars; unknown stays unwritable", () => {
+		it("isWritableAuthKey: curated ∪ provider env vars; unknown and retired stay unwritable", () => {
 			assert.ok(isWritableAuthKey("DEEPGRAM_API_KEY"));
-			assert.ok(isWritableAuthKey("OPENROUTER_API_KEY"));
-			assert.ok(isWritableAuthKey("OPENAI_API_KEY"));
+			assert.ok(isWritableAuthKey("DEEPSEEK_API_KEY"));
+			assert.ok(!isWritableAuthKey("OPENROUTER_API_KEY"));
+			assert.ok(!isWritableAuthKey("OPENAI_API_KEY"));
 			assert.ok(!isWritableAuthKey("FUTURE_PLANS_TOKEN"));
 			assert.ok(!isWritableAuthKey("ANTHROPIC_AUTH_TOKEN"), "anthropic alternates stay env-only");
 		});
 
 		it("delete of a provider key: env + file both cleared", () => {
-			deleteKey("OPENAI_API_KEY");
-			assert.equal(process.env.OPENAI_API_KEY, undefined);
-			assert.ok(!("OPENAI_API_KEY" in authStore.authVars()));
-			// cleanup the openrouter save from the guard test too
-			deleteKey("OPENROUTER_API_KEY");
-			assert.ok(!("OPENROUTER_API_KEY" in authStore.authVars()));
+			deleteKey("DEEPSEEK_API_KEY");
+			assert.equal(process.env.DEEPSEEK_API_KEY, undefined);
+			assert.ok(!("DEEPSEEK_API_KEY" in authStore.authVars()));
 		});
 	});
 });

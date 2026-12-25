@@ -14,8 +14,7 @@ import { runSubagent } from "../src/agent/subagents/pi-run.ts";
 import type { ModelCatalogResponse } from "../src/core/contracts/models.ts";
 import type { PluginModelSpec } from "../src/core/plugin-agents.ts";
 import type { PluginInferenceOptions, PluginInferenceRequest } from "../src/core/plugins.ts";
-import { usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../src/agent/subscription-request-cycle.ts";
-import { CLAUDE_CODE_PROVIDER } from "../src/agent/claude-code/constants.ts";
+import { markUnadmittedUsage, usageWasAdmitted } from "../src/agent/usage-admission.ts";
 import { ANTIGRAVITY_PROVIDER } from "../src/agent/antigravity/constants.ts";
 
 const spec = { provider: "fixture", id: "explicit-model", thinkingLevel: "medium" } as const;
@@ -36,8 +35,8 @@ function deferred<T = void>() {
 	const promise = new Promise<T>((r) => { resolve = r; });
 	return { promise, resolve };
 }
-type Dispatch = { model: PluginModelSpec; background: boolean; context: TranscriptContext; options: SimpleStreamOptions; lifecycle?: SubscriptionDispatchLifecycle };
-function fixture(t: TestContext, customize?: { model?: PluginModelSpec; admitted?: boolean; produce?: (stream: AssistantMessageEventStream, call: Dispatch) => void }) {
+type Dispatch = { model: PluginModelSpec; background: boolean; context: TranscriptContext; options: SimpleStreamOptions };
+function fixture(t: TestContext, customize?: { model?: PluginModelSpec; produce?: (stream: AssistantMessageEventStream, call: Dispatch) => void }) {
 	const directory = mkdtempSync(join(tmpdir(), "lh-plugin-inference-test-"));
 	t.after(() => rmSync(directory, { recursive: true, force: true }));
 	const signal = new AbortController();
@@ -48,19 +47,13 @@ function fixture(t: TestContext, customize?: { model?: PluginModelSpec; admitted
 	const deps: PluginInferenceDeps = {
 		catalog: () => catalog,
 		providerKeyPresent: () => keyPresent,
-		engineForSpec: (pin, background, lifecycle) => ({
+		engineForSpec: (pin, background) => ({
 			model: { api: "fixture", provider: pin.provider, id: pin.id } as never,
 			level: pin.thinkingLevel ?? "medium",
 			streamFn: (_model, context, options) => {
 				const stream = new AssistantMessageEventStream();
-				const call: Dispatch = { model: pin, background, context, options: options ?? {}, lifecycle };
+				const call: Dispatch = { model: pin, background: Boolean(background), context, options: options ?? {} };
 				calls.push(call);
-				if (lifecycle) {
-					const scope = { accountId: "fixture-account", epoch: 1, authorityRevision: 1, selectedModelId: pin.id };
-					lifecycle.captured(scope);
-					if (customize?.admitted === false) lifecycle.noDispatch("background");
-					else lifecycle.beforeDispatch(scope);
-				}
 				if (customize?.produce) customize.produce(stream, call);
 				else {
 					const m = output(pin);
@@ -127,15 +120,6 @@ test("one-shot calls own distinct unsaved routing ids across stream/complete and
 	for (const id of ids) assert(!readFileSync(join(f.directory, "usage.jsonl"), "utf8").includes(id!));
 });
 
-test("one-shot Claude Code calls never receive a reusable session id", async (t) => {
-	const pin = { ...spec, provider: CLAUDE_CODE_PROVIDER };
-	const f = fixture(t, { model: pin });
-	await f.adapter.inference.complete({ ...request(pin), purpose: "user" });
-	await collect(f.adapter.inference.stream(request(pin)));
-	assert.equal(f.calls.length, 2);
-	for (const call of f.calls) assert.equal(call.options.sessionId, undefined);
-});
-
 test("Antigravity rejects raw plugin stream and complete before discovery or engine access", async (t) => {
 	const pin = { ...spec, provider: ANTIGRAVITY_PROVIDER };
 	const f = fixture(t, { model: pin });
@@ -195,25 +179,25 @@ test("every model is explicit and available: missing, unknown, removed keys and 
 
 test("a retired model in plugin-owned settings is refused until the plugin saves a replacement", async (t) => {
 	const directory = mkdtempSync(join(tmpdir(), "lh-plugin-retired-model-"));
-	const key = process.env.OPENROUTER_API_KEY;
-	process.env.OPENROUTER_API_KEY = "fixture-openrouter-key";
+	const key = process.env.DEEPSEEK_API_KEY;
+	process.env.DEEPSEEK_API_KEY = "fixture-deepseek-key";
 	const controller = new AbortController();
 	t.after(() => {
 		controller.abort();
-		if (key === undefined) delete process.env.OPENROUTER_API_KEY;
-		else process.env.OPENROUTER_API_KEY = key;
+		if (key === undefined) delete process.env.DEEPSEEK_API_KEY;
+		else process.env.DEEPSEEK_API_KEY = key;
 		rmSync(directory, { recursive: true, force: true });
 	});
 	const adapter = createPluginInference({ signal: controller.signal, dataDirectory: directory });
 	const settingsFile = join(directory, "settings.json");
 	const readPin = () => (JSON.parse(readFileSync(settingsFile, "utf8")) as { model: PluginModelSpec }).model;
-	const retired = { provider: "openrouter", id: "recursive/flint-v1.0:free" };
+	const retired = { provider: "deepseek", id: "deepseek-retired-v0" };
 	writeFileSync(settingsFile, JSON.stringify({ model: retired }));
 	await assert.rejects(adapter.inference.complete(request(readPin())), /Selected model unavailable in host catalog/);
 	assert.deepEqual(readPin(), retired, "inference does not rewrite a plugin's saved settings");
 	assert.deepEqual(readdirSync(directory), ["settings.json"], "refusal does not record usage");
 
-	const pick = (await adapter.inference.catalog()).models.find(({ provider, id }) => provider === "openrouter" && id === "recursive/flint-v1.1:free");
+	const pick = (await adapter.inference.catalog()).models.find(({ provider, id }) => provider === "deepseek" && id === "deepseek-flash");
 	assert.ok(pick);
 	const repicked = { provider: pick.provider, id: pick.id };
 	writeFileSync(settingsFile, JSON.stringify({ model: repicked }));
@@ -245,33 +229,16 @@ test("allowed generation settings are forwarded without host sampling defaults; 
 	assert.equal(f.calls[1]?.options.maxTokens, undefined);
 });
 
-test("ChatGPT/native subscription admission gates denied usage and preserves background policy with no fallback", async (t) => {
-	for (const provider of ["chatgpt", "xai-subscription"]) {
-		const pin = { ...spec, provider };
-		const f = fixture(t, { model: pin, admitted: false, produce(stream) {
-			const failure = { ...output(pin), stopReason: "error" as const, errorMessage: "Background consent disabled. No API-key fallback was used." };
-			stream.push({ type: "error", reason: "error", error: failure }); stream.end();
-		} });
-		const final = await f.adapter.inference.complete(request(pin));
-		assert.equal(final.stopReason, "error");
-		assert.match(final.errorMessage!, /Background consent disabled/);
-		assert.equal(f.calls.length, 1);
-		assert.equal(f.calls[0]?.background, true);
-		assert.equal(f.calls[0]?.model.provider, provider);
-		assert.deepEqual(ledger(f.directory), []);
-	}
-});
-
-test("managed-agent usage checks original admission identity before cloning (including ChatGPT lifecycle denial)", async (t) => {
+test("managed-agent usage checks original admission identity before cloning", async (t) => {
 	for (const admitted of [false, true]) {
-		const pin = { ...spec, provider: "chatgpt" };
-		const f = fixture(t, { model: pin, admitted, produce(stream) {
-			const failure = { ...output(pin), stopReason: "error" as const, errorMessage: admitted ? "Admitted provider error" : "Denied before dispatch" };
+		const f = fixture(t, { produce(stream) {
+			const failure = { ...output(spec), stopReason: "error" as const, errorMessage: admitted ? "Admitted provider error" : "Denied before dispatch" };
+			if (!admitted) markUnadmittedUsage(failure.usage);
 			stream.push({ type: "error", reason: "error", error: failure }); stream.end();
 		} });
 		const service = createPluginAgentService({ store: createPluginAgentRecordStore(join(f.directory, "agents")), engineFor: f.adapter.engineFor, onUsage: f.adapter.onUsage, signal: f.signal.signal });
 		t.after(() => service.dispose());
-		service.register({ id: "helper", instructions: "Test", model: pin });
+		service.register({ id: "helper", instructions: "Test", model: spec });
 		const { id } = service.create("helper");
 		await service.send(id, "Explicit plugin task", { requestId: "one", purpose: "background" });
 		await new Promise<void>((resolve, reject) => {
@@ -400,10 +367,12 @@ test("dispatch-time host refusals retain safe Error.message while cancellation r
 	const refused = await collect(engine.streamFn(engine.model, normalizeContext({ messages: [] }), {}));
 	assert.match((refused.at(-1) as { error: AssistantMessage }).error.errorMessage!, /key is set.*Settings/);
 	for (const thrown of [new Error("Selected connection disconnected mid-run; reconnect explicitly"), "opaque non-Error refusal"]) {
+		let calls = 0;
 		const adapter = createPluginInference({ signal: f.signal.signal, dataDirectory: f.directory }, {
 			...f.deps, providerKeyPresent: () => true,
-			engineForSpec(model, background, lifecycle) {
-				if (lifecycle) throw thrown;
+			engineForSpec(model, background) {
+				calls++;
+				if (calls > 1) throw thrown;
 				return f.deps.engineForSpec(model, background);
 			},
 		});
@@ -455,32 +424,31 @@ test("native SDK Agent executes a tool batch then continues through PluginStream
 	assert.equal(ledger(f.directory).length, 2);
 });
 
-test("SDK subscription tool continuation preserves original admitted and denied usage identities independently", { timeout: 3000 }, async (t) => {
-	const pin = { ...spec, provider: "chatgpt" };
+test("SDK tool continuation preserves original admitted and denied usage identities independently", { timeout: 3000 }, async (t) => {
 	const nativeUsage: AssistantMessage["usage"][] = [];
-	const f = fixture(t, { model: pin, admitted: false, produce(stream, call) {
+	const f = fixture(t, { produce(stream, call) {
 		const continuation = call.context.messages.some((message) => message.role === "toolResult");
-		if (!continuation) call.lifecycle!.beforeDispatch({ accountId: "fixture-account", epoch: 1, authorityRevision: 1, selectedModelId: pin.id });
-		const m = continuation ? { ...output(pin), stopReason: "error" as const, errorMessage: "Background consent revoked before continuation" } : output(pin);
+		const m = continuation ? { ...output(spec), stopReason: "error" as const, errorMessage: "Denied before continuation" } : output(spec);
+		if (continuation) markUnadmittedUsage(m.usage);
 		nativeUsage.push(m.usage);
 		if (continuation) stream.push({ type: "error", reason: "error", error: m });
 		else { stream.push({ type: "start", partial: m }); stream.push({ type: "done", reason: "toolUse", message: m }); }
 		stream.end();
 	} });
-	const engine = await f.adapter.engineFor(pin, "background");
+	const engine = await f.adapter.engineFor(spec, "background");
 	const agent = new Agent({ streamFn: engine.streamFn, initialState: { model: engine.model, thinkingLevel: engine.level, tools: [{ name: "plugin_tool", label: "Fixture", description: "Fixture", parameters: Type.Object({ task: Type.String() }), execute: async () => ({ content: [{ type: "text", text: "Completed" }], details: {} }) }] } });
 	let observed = 0;
 	agent.subscribe((event) => {
 		if (event.type !== "message_end" || event.message.role !== "assistant") return;
 		assert.equal(event.message.usage, nativeUsage[observed]);
 		assert.equal(usageWasAdmitted(event.message.usage), observed === 0);
-		f.adapter.onUsage(pin, event.message.usage); observed++;
+		f.adapter.onUsage(spec, event.message.usage); observed++;
 	});
 	await agent.prompt("Explicit background task");
 	assert.equal(observed, 2);
 	assert.equal(f.calls.length, 2);
 	assert.equal(agent.state.messages.at(-1)?.role, "assistant");
-	assert.equal((agent.state.messages.at(-1) as AssistantMessage).errorMessage, "Background consent revoked before continuation");
+	assert.equal((agent.state.messages.at(-1) as AssistantMessage).errorMessage, "Denied before continuation");
 	assert.equal(ledger(f.directory).length, 1, "denied continuation never becomes a billed line");
 });
 
@@ -552,16 +520,4 @@ test("engine option binding rejects unsupported transport fields and reasoning o
 	await assert.rejects(f.adapter.engineFor(spec, "user", { temperature: NaN }), /Invalid/);
 	await assert.rejects(f.adapter.engineFor(spec, "user", { reasoning: "high" }), /thinkingLevel/);
 	assert.equal(f.calls.length, 0);
-});
-
-test("Claude Code explicit pins retain host availability gating without forwarding private session or auth options", async t => {
-	const pin = { provider: "claude-code", id: "sonnet", thinkingLevel: "medium" } as const;
-	const f = fixture(t, { model: pin });
-	const final = await f.adapter.inference.complete({ ...request(pin), purpose: "user" });
-	assert.equal(final.provider, pin.provider); assert.equal(final.model, pin.id); assert.equal(f.calls.length, 1);
-	assert.equal(f.calls[0]!.background, false);
-	assert.equal(f.calls[0]!.options.apiKey, undefined); assert.equal(f.calls[0]!.options.sessionId, undefined);
-	f.removeKey();
-	await assert.rejects(f.adapter.inference.complete(request(pin)), /Claude Code is unavailable.*Settings/);
-	assert.equal(f.calls.length, 1, "unavailable CLI never dispatches or falls back to an API provider");
 });

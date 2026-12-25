@@ -21,13 +21,12 @@ import {
 import { Type } from "typebox";
 import type { AgentBuildOptions, TeachingAgent } from "../src/agent/teacher-agent.ts";
 import type { PiEngine } from "../src/agent/models.ts";
-import { CUSTOM_PROVIDER } from "../src/core/auth-keys.ts";
 
 assert.equal(process.env.NODE_ENV, "test", "Run with NODE_ENV=test; these tests must not invoke real providers.");
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-length-stop-reason-"));
 process.env.LH_DATA_DIR = path.join(scratch, "data");
 process.env.LH_AUTH_FILE = path.join(scratch, "auth.json");
-process.env.OPENROUTER_API_KEY = "test-key-presence-gate";
+process.env.DEEPSEEK_API_KEY = "test-key-presence-gate";
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 
 const { SessionModel } = await import("../components/session-core.ts");
@@ -84,7 +83,7 @@ async function turn(engine: PiEngine, chatId: string, input: unknown, buildAgent
 
 function createConfiguredChat(title: string, kind?: "practice") {
 	const chat = chatStore.createChat(title, kind);
-	chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 	return chat;
 }
 
@@ -181,21 +180,6 @@ describe("empty length-truncated foreground turns (issue #642)", () => {
 			assert.match(last.errorMessage ?? "", /output limit/i);
 			assert.equal(endsInFailedTurn(messages), true);
 		}
-	});
-
-	it("points to custom-endpoint output settings without claiming the exact token limit", async () => {
-		const { engine } = scripted(
-			[() => fauxAssistantMessage([fauxThinking("Thinking until 4096 tokens...")], { stopReason: "length" })],
-			{ provider: CUSTOM_PROVIDER.id, maxTokens: 4096 },
-		);
-		const chat = createConfiguredChat("Test: custom provider length stop");
-
-		assert.equal((await turn(engine, chat.id, { type: "text", text: "plan" })).status, 200);
-		const last = chatStore.getChat(chat.id)!.messages.at(-1);
-		assert.equal(last?.role, "assistant");
-		assert.equal(last.stopReason, "error");
-		assert.equal(last.errorMessage, "The model hit an output limit before this response produced a reply. Lower the thinking level if supported. Check the model's maximum output in Settings → Providers → Custom endpoint. If Retry isn't available, send a new message to continue.");
-		assert.equal(endsInFailedTurn(chatStore.getChat(chat.id)!.messages), true);
 	});
 
 	it("preserves partial visible text when stopReason is length", async () => {

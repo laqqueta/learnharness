@@ -63,7 +63,7 @@ test("activityFeed: running jobs across ALL chats, running-only, title-joined, o
 test("activityFeed: contextLimit is the server's live-catalog join (owner amendment, 2026-09-23)", () => {
 	// keyed-provider federation — the same env-key pattern as the
 	// model-catalog tests; file-local (each test file is its own process)
-	process.env.OPENROUTER_API_KEY ??= "test-key-openrouter-catalog";
+	process.env.DEEPSEEK_API_KEY ??= "test-key-deepseek-catalog";
 	const chat = chatStore.createChat("limit join chat");
 	const createdJobs: string[] = [];
 	const usageFor = (model: string) => ({
@@ -80,15 +80,14 @@ test("activityFeed: contextLimit is the server's live-catalog join (owner amendm
 		const unknown = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "tc_unknown" });
 		const bare = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "tc_bare" });
 		createdJobs.push(known.id, unknown.id, bare.id);
-		jobStore.updateJob(known.id, { usage: usageFor("openrouter:z-ai/glm-5.3-flash") });
+		jobStore.updateJob(known.id, { usage: usageFor("deepseek:deepseek-flash") });
 		jobStore.updateJob(unknown.id, { usage: usageFor("nope/unknown") });
 
 		const feed = activityFeed();
 		const knownJob = feed.jobs.find((j) => j.id === known.id)!;
-		// pi 1.10.0's catalog: glm-5.3-flash contextWindow 1_048_576, cost
-		// 0.105/0.34 per 1M → 1_000 in + 100 out = $0.000139.
-		assert.equal(knownJob.contextLimit, 1_048_576, "pi's catalog, joined server-side onto the feed");
-		assert.ok(knownJob.costUsd !== null && Math.abs(knownJob.costUsd - 0.000139) < 1e-12, "Pi's price is projected on the server");
+		// deepseek-flash contextWindow 1_000_000, cost 0.3/1.2 per 1M → 1_000 in + 100 out = $0.00042.
+		assert.equal(knownJob.contextLimit, 1_000_000, "pi's catalog, joined server-side onto the feed");
+		assert.ok(knownJob.costUsd !== null && Math.abs(knownJob.costUsd - 0.00042) < 1e-12, "Pi's price is projected on the server");
 		const unknownJob = feed.jobs.find((j) => j.id === unknown.id)!;
 		assert.equal(unknownJob.contextLimit, null, "missing from the live catalog → null, never a guessed window");
 		assert.equal(unknownJob.costUsd, null);

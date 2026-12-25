@@ -2,17 +2,10 @@ export const DICTATION_ENGINES = [
 	{ id: "deepgram", label: "Deepgram", keyId: "DEEPGRAM_API_KEY" },
 	{ id: "parakeet", label: "Parakeet (on-device)" },
 	{ id: "custom", label: "Custom transcription server" },
-	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
-	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
 ] as const;
 export type DictationEngineId = (typeof DICTATION_ENGINES)[number]["id"];
 export function isDictationEngineId(value: unknown): value is DictationEngineId {
 	return DICTATION_ENGINES.some(engine => engine.id === value);
-}
-export const GROQ_DICTATION_MODELS = ["whisper-large-v3-turbo", "whisper-large-v3"] as const;
-export type GroqDictationModel = (typeof GROQ_DICTATION_MODELS)[number];
-export function isGroqDictationModel(value: unknown): value is GroqDictationModel {
-	return GROQ_DICTATION_MODELS.some(model => model === value);
 }
 export const DICTATION_SAMPLE_RATE = 16000;
 /** Batch engines buffer at most ten minutes of mono s16le audio. */
@@ -106,8 +99,6 @@ export const DICTATION_LANGUAGES: readonly { code: DictationLanguage; label: str
 /** Batch HTTP engines send a single ISO 639-1 hint, or omit the hint for
  * automatic detection. Regional language/script choices are Deepgram-only;
  * these are generic hints, not a guarantee of every model's capabilities.
- * https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create
- * https://console.groq.com/docs/api-reference
  *
  * Keep the persisted language vocabulary unchanged: choosing another engine
  * must not rewrite a saved Deepgram locale. The picker and HTTP request

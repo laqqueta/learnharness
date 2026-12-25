@@ -69,6 +69,10 @@ async function warm(body = catalog()) { await render(<Reader />); await answer(0
 
 afterEach(async () => {
 	await act(async () => root?.unmount()); host?.remove(); root = undefined; host = undefined;
+	await act(async () => {
+		for (const request of antigravityRequests) request.resolve(new Response(null, { status: 503 }));
+		for (const request of requests) request.resolve(new Response(null, { status: 503 }));
+	});
 	globalThis.fetch = originalFetch;
 });
 
@@ -472,10 +476,9 @@ test("initial setup exposes no advanced controls and preserves all saved retenti
 	assert.equal(writes[0]?.strong?.model?.id, b.id);
 });
 
-test("OpenCode's saved shared credential names both Pi providers without changing addable-provider semantics", () => {
-	const providers = [{ id: "opencode", envVar: "OPENCODE_API_KEY", label: "OpenCode Zen" }, { id: "opencode-go", envVar: "OPENCODE_API_KEY", label: "OpenCode Go" }];
-	assert.equal(providerKeyLabel("OPENCODE_API_KEY", providers), "OpenCode (Zen / Go)");
-	assert.equal(providerKeyLabel("OPENCODE_API_KEY", [...providers].reverse()), "OpenCode (Zen / Go)");
+test("providerKeyLabel and classifyKeys resolve DeepSeek and fixture providers cleanly", () => {
+	const providers = [{ id: "deepseek", envVar: "DEEPSEEK_API_KEY", label: "DeepSeek" }];
+	assert.equal(providerKeyLabel("DEEPSEEK_API_KEY", providers), "DeepSeek");
 	assert.equal(providerKeyLabel("FIXTURE_KEY", [provider]), "Fixture");
-	assert.equal(classifyKeys([{ id: "OPENCODE_API_KEY", info: null, present: true, masked: "…fake", source: "file", shadowedByEnv: false }], providers).addable.length, 0);
+	assert.equal(classifyKeys([{ id: "DEEPSEEK_API_KEY", info: null, present: true, masked: "…fake", source: "file", shadowedByEnv: false }], providers).addable.length, 0);
 });

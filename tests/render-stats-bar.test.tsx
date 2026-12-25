@@ -21,7 +21,7 @@ function turn(over: Partial<TurnUsage> = {}): TurnUsage {
 		id: "t1",
 		messageId: "m1",
 		at: "2026-09-09T12:00:00Z",
-		model: "openrouter:z-ai/glm-5.3-flash",
+		model: "deepseek:deepseek-flash",
 		steps: [step(10_000, 1_000)],
 		...over,
 	};
@@ -58,9 +58,9 @@ describe("stats bar", () => {
 		// catalog join lands with the UI chunk), so the meter renders
 		// USAGE-ONLY (owner amendment: never a fallback window).
 		assert.match(html, /data-testid="stats-context">11k</);
-		// pi catalog price 0.105/0.34 per 1M (pi-ai 1.10.0):
-		// each turn 10k×0.105 + 1k×0.34 = $0.00139 → two = $0.00278 → $0.0028
-		assert.match(html, /data-testid="stats-cost">\$0\.0028</);
+		// deepseek-flash price 0.3/1.2 per 1M:
+		// each turn 10k×0.3 + 1k×1.2 = $0.0042 → two = $0.0084
+		assert.match(html, /data-testid="stats-cost">\$0\.0084</);
 		// model button label: SSR (record fetch not run yet) reads "—" —
 		// the strong slot arrives client-side via GET /api/settings; the
 		// turn log below still folds the ACTUAL models billed

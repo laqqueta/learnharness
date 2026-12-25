@@ -4,18 +4,18 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, createProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { EmissionStats } from "../src/core/graph.ts";
 
 // Real route and app composition, with an isolated synthetic data store and
 // no upstream requests. Inference below uses only a locally registered faux
-// provider; the subscription catalog test uses fake desktop IPC.
+// provider.
 const root = mkdtempSync(join(tmpdir(), "lh-extraction-routes-"));
 process.env.LH_DATA_DIR = join(root, "data");
 process.env.LH_AUTH_FILE = join(root, "auth.json");
 writeFileSync(process.env.LH_AUTH_FILE, "{}");
-delete process.env.OPENAI_API_KEY;
+delete process.env.DEEPSEEK_API_KEY;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("Unexpected network in extraction route tests"); };
 after(() => {
@@ -25,7 +25,6 @@ after(() => {
 const { POST } = await import("../app/api/graph/coverage/extract/route.ts");
 const { extraction, sessionCoverage, stores } = await import("../src/server/index.ts");
 const { piModels } = await import("../src/agent/models.ts");
-const { chatGPTModels } = await import("../src/agent/chatgpt-bridge.ts");
 
 function assistant(id: string, text: string): LhMessage {
 	return {
@@ -64,12 +63,12 @@ it("real readiness refusals return typed 503 before any model run; an empty chat
 	assert.equal(sessionCoverage(id)?.running, false);
 
 	// Even an unavailable model id must surface the missing API key first.
-	stores.settingsStore.writeSettings({ version: 1, models: { cheap: { model: { provider: "openai", id: "fixture-not-in-catalog" } } } });
+	stores.settingsStore.writeSettings({ version: 1, models: { cheap: { model: { provider: "deepseek", id: "fixture-not-in-catalog" } } } });
 	response = await extract(id);
 	assert.equal(response.status, 503);
 	const body = await response.json();
 	assert.equal(body.code, "provider_key_missing");
-	assert.equal(body.provider, "openai");
+	assert.equal(body.provider, "deepseek");
 	assert.equal(sessionCoverage(id)?.running, false);
 	assert.equal(stores.chatStore.getChat(id)?.extractions?.length ?? 0, 0);
 	assert.equal(stores.graphStore.readCoverage().filter((entry) => entry.chatId === id).length, 0);
@@ -79,57 +78,31 @@ it("real readiness refusals return typed 503 before any model run; an empty chat
 	assert.deepEqual(await response.json(), { started: false });
 });
 
-it("refreshes a cold subscription catalog before checking connection/model readiness", async () => {
-	const send = Object.getOwnPropertyDescriptor(process, "send");
-	const connected = Object.getOwnPropertyDescriptor(process, "connected");
-	const oldMarker = process.env.LH_DESKTOP_SERVER;
-	const oldSecret = process.env.LH_DESKTOP_API_SECRET;
-	const offered = getBuiltinModels("openai").find((m) => m.api === "openai-responses")!;
-	const operations: string[] = [];
-	process.env.LH_DESKTOP_SERVER = "1";
-	process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
-	Object.defineProperty(process, "connected", { configurable: true, value: true });
-	Object.defineProperty(process, "send", { configurable: true, value: (message: { op: string; id: string }, cb?: () => void) => {
-		operations.push(message.op);
-		cb?.();
-		// Return only a synthetic model catalog; never supply a lease/credential.
-		queueMicrotask(() => (process.emit as (name: string, packet: unknown) => boolean)("message", {
-			channel: "lh:chatgpt", id: message.id, op: message.op, ok: true,
-			value: { epoch: 1, authorityRevision: 1, revision: 1, accountId: "fixture",
-				status: { available: true, pending: false, allowBackgroundUse: true, activeId: "fixture",
-					accounts: [{ id: "fixture", connected: true, background: false, planEnabled: true }], error: null },
-				models: [{ id: offered.id, name: offered.name }] },
-		}));
-		return true;
-	} });
+it("surfaces model_unavailable when the provider key is present but the pinned model is absent", async () => {
+	process.env.DEEPSEEK_API_KEY = "fixture-key";
 	try {
-		assert.equal(chatGPTModels().length, 0);
-		stores.settingsStore.writeSettings({ version: 1, models: { cheap: { model: { provider: "chatgpt", id: "not-offered" } } } });
+		stores.settingsStore.writeSettings({ version: 1, models: { cheap: { model: { provider: "deepseek", id: "not-offered" } } } });
 		const id = chat();
 		const response = await extract(id);
 		assert.equal(response.status, 503);
-		assert.equal((await response.json()).code, "model_unavailable", "connected but absent model is not a missing key");
-		assert.deepEqual(operations, ["models"]);
-		assert.ok(chatGPTModels().some((model) => model.id === offered.id));
+		assert.equal((await response.json()).code, "model_unavailable", "keyed provider with absent model is not a missing key");
 		assert.match(sessionCoverage(id)?.lastError ?? "", /model is unavailable/i);
 		assert.equal(sessionCoverage(id)?.running, false);
 	} finally {
-		if (oldMarker === undefined) delete process.env.LH_DESKTOP_SERVER; else process.env.LH_DESKTOP_SERVER = oldMarker;
-		if (oldSecret === undefined) delete process.env.LH_DESKTOP_API_SECRET; else process.env.LH_DESKTOP_API_SECRET = oldSecret;
-		if (send) Object.defineProperty(process, "send", send); else delete process.send;
-		if (connected) Object.defineProperty(process, "connected", connected); else delete (process as { connected?: boolean }).connected;
+		delete process.env.DEEPSEEK_API_KEY;
 	}
 });
 
 it("real admitted run uses configured chunk size, observes single-flight, and checkpoints each batch", async () => {
 	const faux = createFauxCore({});
-	const provider = "extraction-fixture";
+	const provider = "deepseek";
 	const model = { ...faux.getModel(), provider, id: "fixture" };
 	let release!: () => void;
 	const gate = new Promise<void>((resolve) => { release = resolve; });
 	const findings = () => fauxAssistantMessage([fauxToolCall("submit_findings", { propositions: [], chains: [] })], { stopReason: "toolUse" });
 	const review = () => fauxAssistantMessage([fauxToolCall("submit_review", { links: [] })], { stopReason: "toolUse" });
 	faux.setResponses([async () => { await gate; return findings(); }, review, findings, review]);
+	process.env.DEEPSEEK_API_KEY = "fixture-key";
 	piModels().setProvider(createProvider({ id: provider, models: [model], auth: { apiKey: { name: "fixture", resolve: async () => ({ auth: {} }) } }, api: { stream: faux.streamSimple, streamSimple: faux.streamSimple } }));
 	stores.settingsStore.writeSettings({ version: 1, graph: { extractionChunkTokens: 500 }, models: { cheap: { model: { provider, id: model.id } } } });
 	// At 500 tokens each message goes in its own job; at factory 4096 both
@@ -163,6 +136,7 @@ it("real admitted run uses configured chunk size, observes single-flight, and ch
 		release();
 		await done;
 		extraction.startExtraction = originalStart;
-		piModels().deleteProvider(provider);
+		piModels().setProvider(deepseekProvider());
+		delete process.env.DEEPSEEK_API_KEY;
 	}
 });

@@ -12,9 +12,10 @@ import { sourceOrganizationStore } from "../store/source-organization.ts";
 import { jobStore } from "../store/jobs.ts";
 import { settingsStore } from "../store/settings.ts";
 import { themeStore } from "../store/themes.ts";
-import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
-import { syncCustomProvider } from "./custom-provider.ts";
+import { applySeededModelSlots, resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
 import { configureWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
+import { antigravityModels } from "../agent/antigravity/catalog.ts";
+import { antigravityAvailable } from "./antigravity-config.ts";
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
 	chatStore,
@@ -29,19 +30,16 @@ export type Stores = typeof stores;
 
 /**
  * The resolved view of the settings record (core/settings-resolution.ts):
- * every knob concrete over its factory default — EXCEPT MODELS (BYOK all
- * the way down, owner 2026-09-22): no factory pins exist, so unset model
- * slots resolve to null and per-need refusal gates fire downstream. Read
- * fresh on every call — the record is a small file and turns are rare, so
- * no caching layer (stale toggles after a settings PUT would be worse).
+ * every knob concrete over its factory default. When Antigravity is available
+ * with discovered models, unset and retired-provider model slots auto-seed
+ * ephemerally in memory (never mutating data/settings.json on read).
  */
 export function effectiveSettings(): EffectiveSettings {
-	return resolveSettings(settingsStore.readSettings());
+	const record = settingsStore.readSettings();
+	const resolved = resolveSettings(record);
+	if (!antigravityAvailable()) return resolved;
+	return applySeededModelSlots(resolved, record, antigravityModels());
 }
 
 // Runtime policy is supplied at the composition root, never imported by agents.
 configureWorkerRequestAdmission(() => effectiveSettings().agent.workerRequestConcurrency);
-
-// Boot: register the custom endpoint (when configured) into piModels(); the
-// POST /api/custom-provider route re-syncs after every connect.
-syncCustomProvider();

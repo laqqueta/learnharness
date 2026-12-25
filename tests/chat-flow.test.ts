@@ -53,9 +53,9 @@ const chatSettingsRoute = await import("../app/api/chats/[id]/settings/route.ts"
 import { PATHS } from "../config.ts";
 
 // The key-presence turn gate (provider-key interlude, 2026-09-25): scripted
-// turns pin openrouter per chat — the gate reads env-first truth, so the
+// turns pin deepseek per chat — the gate reads env-first truth, so the
 // key must be present in the test process like any real setup.
-process.env.OPENROUTER_API_KEY ??= "test-key-presence-gate";
+process.env.DEEPSEEK_API_KEY ??= "test-key-presence-gate";
 
 const QUIZ_INPUT = {
 	question: "Which planet is closest to the sun?",
@@ -248,7 +248,7 @@ function dismissPost(chatId: string, toolCallId: string, kind: "quiz" | "ask" | 
  *  production (the injected faux engine still runs the loop). */
 function createConfiguredChat(title: string) {
 	const chat = chatStore.createChat(title);
-	chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+	chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 	// nodeId is required on teach quizzes (owner ruling 2026-09-26) — the
 	// scripted lessons quiz against this seeded tree.
 	chatStore.saveTree(chat.id, {
@@ -573,7 +573,7 @@ describe("teacher chat flow (scripted model)", () => {
 		const baseMessage = {
 			role: "assistant",
 			api: "openai-completions",
-			provider: "openrouter",
+			provider: "deepseek",
 			model: "test",
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 			timestamp: 1,
@@ -844,9 +844,9 @@ describe("chat store", () => {
 		const chat = chatStore.createChat("Settings test");
 		createdChats.push(chat.id);
 		const before = chatStore.getChat(chat.id)!.updatedAt;
-		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "high" });
+		chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" }, thinkingLevel: "high" });
 		const saved = chatStore.getChat(chat.id)!;
-		assert.deepEqual(saved.settings, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "high" });
+		assert.deepEqual(saved.settings, { model: { provider: "deepseek", id: "deepseek-flash" }, thinkingLevel: "high" });
 		assert.equal(saved.updatedAt, before, "a picker write is not conversation activity");
 		// replace-whole: a settings-less write clears the override (an empty
 		// object persists — every field absent = config defaults)
@@ -1076,8 +1076,8 @@ describe("the BYOK turn gate (no factory floor — owner, 2026-09-22)", () => {
 	it("refuses a session's saved retired model until the learner selects a replacement", async () => {
 		const chat = chatStore.createChat("Test: retired session model");
 		createdChats.push(chat.id);
-		const retired = { provider: "openrouter", id: "recursive/flint-v1.0:free" };
-		const replacement = { provider: "openrouter", id: "recursive/flint-v1.1:free" };
+		const retired = { provider: "deepseek", id: "deepseek-retired-v0" };
+		const replacement = { provider: "deepseek", id: "deepseek-flash" };
 		chatStore.saveSettings(chat.id, { model: retired }); // Simulate a pre-upgrade record.
 		const before = chatStore.getChat(chat.id);
 		const input = () => post(chat.id, { type: "text", text: "Teach me something" });
@@ -1107,44 +1107,44 @@ describe("the key-presence turn gate (provider-key interlude, 2026-09-25)", () =
 	it("a pinned provider whose key is gone refuses with 503 provider_key_missing — nothing lingers", async () => {
 		const chat = chatStore.createChat("Test: keyless provider");
 		createdChats.push(chat.id);
-		const saved = process.env.TOGETHER_API_KEY;
-		delete process.env.TOGETHER_API_KEY;
+		const saved = process.env.DEEPSEEK_API_KEY;
+		delete process.env.DEEPSEEK_API_KEY;
 		try {
 			// The chat's own model override pins the provider — the same
 			// chain the strong slot rides. The gate fires BEFORE the engine
 			// build, so the fake model id never hits the catalog.
-			chatStore.saveSettings(chat.id, { model: { provider: "together", id: "no-such-model" } });
+			chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "no-such-model" } });
 			const res = await handleChatRequest(post(chat.id, { type: "text", text: "teach me something" }), agentFactory(scriptedTeacher(defaultLesson).engine));
 
 			assert.equal(res.status, 503, "the key-presence gate refuses before beginTurn");
 			const body = (await res.json()) as { error: string; code: string; provider: string; slots: string[] };
 			assert.equal(body.code, "provider_key_missing");
-			assert.equal(body.provider, "together", "the envelope names whose key is gone");
+			assert.equal(body.provider, "deepseek", "the envelope names whose key is gone");
 			assert.deepEqual(body.slots, ["strong"], "the conversation tier is the affected slot");
-			assert.equal(body.error, "No Together key is set — add one in Settings → Providers", "the human line names the provider");
+			assert.equal(body.error, "No DeepSeek key is set — add one in Settings → Providers", "the human line names the provider");
 			assert.equal(isTurnRunning(chat.id), false, "the refusal never registers a live turn");
 			assert.equal(chatStore.getChat(chat.id)!.messages.length, 0, "no write-ahead persist before the gate");
 		} finally {
-			if (saved !== undefined) process.env.TOGETHER_API_KEY = saved;
+			if (saved !== undefined) process.env.DEEPSEEK_API_KEY = saved;
 		}
 	});
 
 	it("an env-present key passes the gate (gate by what would run)", async () => {
 		const chat = chatStore.createChat("Test: env-keyed provider");
 		createdChats.push(chat.id);
-		const saved = process.env.OPENAI_API_KEY;
-		process.env.OPENAI_API_KEY = "test-key-presence-gate";
+		const saved = process.env.DEEPSEEK_API_KEY;
+		process.env.DEEPSEEK_API_KEY = "test-key-presence-gate";
 		try {
 			// A REAL catalog model: the engine build AFTER the gate must
 			// resolve — the injected agent replaces the loop, not the build.
-			chatStore.saveSettings(chat.id, { model: { provider: "openai", id: "gpt-4.1" } });
+			chatStore.saveSettings(chat.id, { model: { provider: "deepseek", id: "deepseek-flash" } });
 			const res = await handleChatRequest(post(chat.id, { type: "text", text: "teach me something" }), agentFactory(scriptedTeacher(defaultLesson).engine));
 
 			assert.equal(res.status, 200, "the env-shadowed key counts as present — the turn runs");
 			await drainRunning(chat.id);
 		} finally {
-			if (saved !== undefined) process.env.OPENAI_API_KEY = saved;
-			else delete process.env.OPENAI_API_KEY;
+			if (saved !== undefined) process.env.DEEPSEEK_API_KEY = saved;
+			else delete process.env.DEEPSEEK_API_KEY;
 		}
 	});
 });
@@ -1462,7 +1462,7 @@ describe("the silent dismissal (A2)", () => {
 					{ type: "toolCall", id: "call-b", name: "quiz", arguments: { ...QUIZ_INPUT, question: "B?" } as never },
 				],
 				api: "openai-completions",
-				provider: "openrouter",
+				provider: "deepseek",
 				model: "test",
 				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 				stopReason: "toolUse",

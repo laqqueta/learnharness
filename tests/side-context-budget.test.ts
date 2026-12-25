@@ -5,8 +5,8 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideContextWindow } from "../src/server/side-context-budget.ts";
 
-const selected = { provider: "claude-code", id: "opus" };
-const stamp = { provider: "claude-code", api: "claude-code-cli", model: "opus" };
+const selected = { provider: "antigravity", id: "opus" };
+const stamp = { provider: "antigravity", api: "antigravity-acp", model: "opus" };
 const report: LhMessage = { ...fauxAssistantMessage("Explanation"), ...stamp, id: "reported", cliContextWindow: 1_000_000 };
 const local: LhMessage = { ...fauxAssistantMessage("", { stopReason: "error", errorMessage: SIDE_CONTEXT_BUDGET_ERROR }), ...stamp, id: "local" };
 const marker = newCompactionMarker("Summary", { firstKeptMessageId: report.id, tokensBefore: 60_000, at: "2026-11-10T00:00:00Z" });
@@ -16,7 +16,7 @@ describe("side admission's genuine CLI window", () => {
 	it("uses matching session metadata, never the CLI catalog placeholder", () => {
 		assert.equal(resolve([report]), 1_000_000);
 		assert.equal(sideContextWindow([], selected, 1_000_000, false), undefined);
-		assert.equal(sideContextWindow([report], { provider: "openai", id: "opus" }, 128_000, false), 128_000);
+		assert.equal(sideContextWindow([report], { provider: "deepseek", id: "opus" }, 128_000, false), 128_000);
 	});
 	it("recovers repeated historical local refusals only on Retry, without mutating them", () => {
 		const messages = [report, local, { ...local, id: "local-again" }];

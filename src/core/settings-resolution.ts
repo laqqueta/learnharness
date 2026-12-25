@@ -24,6 +24,7 @@
 
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ModelRole } from "../../config.ts";
+import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import type { SearchEngineId } from "./search.ts";
 import {
@@ -32,6 +33,7 @@ import {
 	FACTORY_SETTINGS,
 	MODEL_SLOTS,
 	ROLE_SLOT,
+	isActiveLlmProvider,
 	type AgentSettings,
 	type AppearanceSettings,
 	type BackgroundModelRole,
@@ -40,8 +42,6 @@ import {
 	type GeneralSettings,
 	type DictationSettings,
 	type CompactionSettings,
-	type CustomModel,
-	type CustomModelOverride,
 	type GraphSettings,
 	type ModelSlot,
 	type ModelSlotName,
@@ -109,21 +109,77 @@ export interface EffectiveSettings {
 	/** Compaction (owner round 14): resolved concrete — absent record
 	 *  section resolves to the factory 150k. */
 	compaction: Required<CompactionSettings>;
-	/** Custom endpoint, resolved concrete: baseUrl defaults "", models and
-	 *  user pins default to empty. */
-	customProvider: { baseUrl: string; models: CustomModel[]; overrides: Record<string, CustomModelOverride>; manualModels: string[] };
+}
+
+/** Candidate entry for deterministic ephemeral slot auto-seeding. */
+export interface SeedCandidateModel {
+	id: string;
+	name: string;
+	provider: string;
+	input: readonly ("text" | "image")[];
+}
+
+const CHEAP_SEED_PATTERN = /(?:^|[-_\s])(flash|lite|fast)(?:$|[-_\s\d])/i;
+
+/** Deterministic ephemeral slot seeding over discovered Antigravity models.
+ *  Preserves explicit active-provider pins ("antigravity" | "deepseek");
+ *  replaces unset or retired-provider slots in memory without touching disk. */
+export function seedUnsetModelSlots(
+	slots: Record<ModelSlotName, EffectiveSlot | null>,
+	antigravityCatalog: readonly SeedCandidateModel[],
+): Record<ModelSlotName, EffectiveSlot | null> {
+	const candidates = antigravityCatalog.filter((m) => m.provider === ANTIGRAVITY_PROVIDER);
+	const keep = (slot: EffectiveSlot | null): EffectiveSlot | null =>
+		slot && isActiveLlmProvider(slot.provider) ? slot : null;
+	const pick = (candidate: SeedCandidateModel | undefined): EffectiveSlot | null =>
+		candidate ? { provider: candidate.provider, id: candidate.id } : null;
+
+	const strong = keep(slots.strong) ?? pick(candidates[0]);
+	const cheap = keep(slots.cheap)
+		?? pick(candidates.find((m) => CHEAP_SEED_PATTERN.test(m.id) || CHEAP_SEED_PATTERN.test(m.name)) ?? candidates[0]);
+	const vision = keep(slots.vision)
+		?? pick(candidates.find((m) => m.input.includes("image")));
+	return { strong, cheap, vision };
+}
+
+/** Overlay ephemeral Antigravity slot auto-seeding onto a resolved EffectiveSettings
+ *  snapshot and re-resolve background role models against the seeded slots. */
+export function applySeededModelSlots(
+	effective: EffectiveSettings,
+	record: UserSettings | null,
+	antigravityCatalog: readonly SeedCandidateModel[],
+): EffectiveSettings {
+	const seededSlots = seedUnsetModelSlots(effective.models, antigravityCatalog);
+	const agentOverrides = record?.agent?.models;
+	const roleModels = {} as Record<BackgroundModelRole, EffectiveModelSpec | undefined>;
+	for (const role of BACKGROUND_MODEL_ROLES) {
+		const override = agentOverrides?.[role];
+		const overrideModel = override?.model && isActiveLlmProvider(override.model.provider) ? override.model : undefined;
+		const slot = seededSlots[ROLE_SLOT[role]];
+		const model = overrideModel ?? (slot ? { provider: slot.provider, id: slot.id } : undefined);
+		roleModels[role] = model
+			? { provider: model.provider, id: model.id, thinkingLevel: override?.thinkingLevel ?? slot?.thinkingLevel }
+			: undefined;
+	}
+	return {
+		...effective,
+		agent: { ...effective.agent, models: roleModels },
+		models: seededSlots,
+	};
 }
 
 /** The conversation pair's chain (BYOK, owner 2026-09-22): the chat's own
  *  model override over the STRONG slot, each field independent (a bare
  *  chat thinking level rides the strong slot's model). null = no model
  *  anywhere — the turn gate refuses with the 503 models_not_configured
- *  envelope. */
+ *  envelope. Retired-provider pins are ignored so legacy chats degrade cleanly. */
 export function resolveConversationSpec(
 	chat: ChatSettings | undefined,
 	strong: EffectiveSlot | null,
 ): EffectiveModelSpec | null {
-	const model = chat?.model ?? (strong ? { provider: strong.provider, id: strong.id } : undefined);
+	const chatModel = chat?.model && isActiveLlmProvider(chat.model.provider) ? chat.model : undefined;
+	const strongModel = strong && isActiveLlmProvider(strong.provider) ? { provider: strong.provider, id: strong.id } : undefined;
+	const model = chatModel ?? strongModel;
 	if (!model) return null;
 	return {
 		provider: model.provider,
@@ -134,10 +190,16 @@ export function resolveConversationSpec(
 
 /** Side questions (#16): the chat's own conversation chain, under the
  *  optional agent.models.sideQuestion override (field by field). */
-export function resolveSideQuestionSpec(chat: ChatSettings | undefined, record: UserSettings | null): EffectiveModelSpec | null {
-	const conversation = resolveConversationSpec(chat, resolveSlot(record?.models?.strong));
+export function resolveSideQuestionSpec(
+	chat: ChatSettings | undefined,
+	record: UserSettings | null,
+	strongOverride?: EffectiveSlot | null,
+): EffectiveModelSpec | null {
+	const strong = strongOverride !== undefined ? strongOverride : resolveSlot(record?.models?.strong);
+	const conversation = resolveConversationSpec(chat, strong);
 	const override = record?.agent?.models?.sideQuestion;
-	const model = override?.model ?? (conversation ? { provider: conversation.provider, id: conversation.id } : undefined);
+	const overrideModel = override?.model && isActiveLlmProvider(override.model.provider) ? override.model : undefined;
+	const model = overrideModel ?? (conversation ? { provider: conversation.provider, id: conversation.id } : undefined);
 	if (!model) return null;
 	return { provider: model.provider, id: model.id, thinkingLevel: override?.thinkingLevel ?? conversation?.thinkingLevel };
 }
@@ -159,7 +221,7 @@ export function resolveRoleSpec(role: ModelRole, record: UserSettings | null): E
  *  no model (a thinkingLevel-only slot is inert — the level has nothing
  *  to ride without the factory floor). */
 export function resolveSlot(slot: ModelSlot | undefined): EffectiveSlot | null {
-	if (!slot?.model) return null;
+	if (!slot?.model || !isActiveLlmProvider(slot.model.provider)) return null;
 	return {
 		provider: slot.model.provider, id: slot.model.id, thinkingLevel: slot.thinkingLevel,
 		...(slot.cacheRetention !== undefined ? { cacheRetention: slot.cacheRetention } : {}),
@@ -171,7 +233,8 @@ export function resolveSlot(slot: ModelSlot | undefined): EffectiveSlot | null {
  *  borrow only the slot's model, or only its thinking budget — a level
  *  with no model anywhere stays unset and the engine build resolves it
  *  from DEFAULT_THINKING_ORDER). undefined = no model resolved; the
- *  per-need refusal gates fire on exactly that. */
+ *  per-need refusal gates fire on exactly that. Retired-provider pins are
+ *  ignored so legacy settings degrade cleanly. */
 export function resolveModelSpec(
 	role: ModelRole,
 	override: RoleModelOverride | undefined,
@@ -179,7 +242,9 @@ export function resolveModelSpec(
 ): EffectiveModelSpec | undefined {
 	const slotName = ROLE_SLOT[role] as ModelSlotName | undefined;
 	const slot = slotName ? slots?.[slotName] : undefined;
-	const model = override?.model ?? slot?.model;
+	const overrideModel = override?.model && isActiveLlmProvider(override.model.provider) ? override.model : undefined;
+	const slotModel = slot?.model && isActiveLlmProvider(slot.model.provider) ? slot.model : undefined;
+	const model = overrideModel ?? slotModel;
 	if (!model) return undefined;
 	return {
 		provider: model.provider,
@@ -258,12 +323,6 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		compaction: {
 			thresholdTokens: record?.compaction?.thresholdTokens ?? FACTORY_SETTINGS.compaction.thresholdTokens,
 			includeReasoning: record?.compaction?.includeReasoning ?? FACTORY_SETTINGS.compaction.includeReasoning,
-		},
-		customProvider: {
-			baseUrl: record?.customProvider?.baseUrl ?? "",
-			models: record?.customProvider?.models ?? [],
-			overrides: record?.customProvider?.overrides ?? {},
-			manualModels: record?.customProvider?.manualModels ?? [],
 		},
 	};
 }
